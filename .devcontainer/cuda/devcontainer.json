@@ -13,7 +13,7 @@
 		"gpu": true
 	},
 	"features": {
-		"ghcr.io/devcontainers/features/common-utils:2.7.1": {
+		"ghcr.io/devcontainers/features/common-utils:2.7.2": {
 			"username": "ubuntu"
 		}
 	},
