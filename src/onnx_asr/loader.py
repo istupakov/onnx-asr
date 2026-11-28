@@ -192,6 +192,7 @@ class Manager:
         sess_options: rt.SessionOptions | None = None,
         providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
         provider_options: Sequence[dict[Any, Any]] | None = None,
+        *,
         preprocessor_config: PreprocessorRuntimeConfig | None = None,
         resampler_config: OnnxSessionOptions | None = None,
     ) -> None:
@@ -237,7 +238,7 @@ class Manager:
             return IdentityPreprocessor()
 
         preprocessor: Preprocessor
-        if self.use_numpy_preprocessors:
+        if self.use_numpy_preprocessors or name == "wespeaker":
             if name.startswith("gigaam"):
                 preprocessor = GigaamPreprocessorNumpy(name)
             elif name in ("kaldi", "wespeaker"):
@@ -248,7 +249,7 @@ class Manager:
                 preprocessor = WhisperPreprocessorNumpy(name)
             else:
                 raise ModelNotSupportedError(name)
-        elif self.use_conv_preprocessors and name != "wespeaker":
+        elif self.use_conv_preprocessors:
             preprocessor = OnnxPreprocessor(f"{name}_conv", self.preprocessor_config)
         else:
             preprocessor = OnnxPreprocessor(name, self.preprocessor_config)
@@ -266,6 +267,13 @@ class Manager:
     def _create_se_adapter(self, se: SpeakerEmbedding) -> SeAdapter:
         return SeAdapter(se, self._create_resampler(se._get_sample_rate()))
 
+    def _prepare_default_onnx_config(
+        self, excluded_providers: list[str], quantization: str | None = None
+    ) -> OnnxSessionOptions:
+        if quantization is not None:
+            excluded_providers = list(set(excluded_providers) | set(TensorRtOptions.get_provider_names()))
+        return update_onnx_providers(self.default_onnx_config, excluded_providers=excluded_providers)
+
     def create_asr(
         self,
         model: str | AsrNames | AsrTypeNames | None = None,
@@ -280,12 +288,10 @@ class Manager:
         """Create ASR model."""
         resolver = create_asr_resolver(model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
         if config is None:
-            config = update_onnx_providers(
-                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
-            )
-        return self._create_asr_adapter(
-            resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
-        )
+            config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
+        asr = resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
+        asr.clamp_encoder_out_lens = TensorRtOptions.is_low_precision(config) or quantization == "fp16"
+        return self._create_asr_adapter(asr)
 
     def create_vad(
         self,
@@ -301,9 +307,7 @@ class Manager:
         """Create VAD model."""
         resolver = create_vad_resolver(model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
         if config is None:
-            config = update_onnx_providers(
-                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
-            )
+            config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
         return resolver.model_type(resolver.resolve_model(quantization=quantization), config)
 
     def create_se(
@@ -320,9 +324,7 @@ class Manager:
         """Create SE model."""
         resolver = create_se_resolver(model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
         if config is None:
-            config = update_onnx_providers(
-                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
-            )
+            config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
         return self._create_se_adapter(
             resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
         )
@@ -394,7 +396,13 @@ def load_model(
             stacklevel=2,
         )
 
-    manager = Manager(sess_options, providers, provider_options, preprocessor_config, resampler_config)
+    manager = Manager(
+        sess_options,
+        providers,
+        provider_options,
+        preprocessor_config=preprocessor_config,
+        resampler_config=resampler_config,
+    )
     return manager.create_asr(
         model, path, quantization=quantization, subfolder=subfolder, revision=revision, config=asr_config
     )
@@ -410,6 +418,7 @@ def load_vad(
     sess_options: rt.SessionOptions | None = None,
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
+    vad_config: OnnxSessionOptions | None = None,
 ) -> Vad:
     """Load VAD model.
 
@@ -424,6 +433,7 @@ def load_vad(
         sess_options: Optional SessionOptions for onnxruntime.
         providers: Optional providers for onnxruntime.
         provider_options: Optional provider_options for onnxruntime.
+        vad_config: VAD ONNX config.
 
     Returns:
         VAD model class.
@@ -432,12 +442,7 @@ def load_vad(
         utils.ModelLoadingError: Model loading error (onnx-asr specific).
 
     """
-    manager = Manager()
-    config: OnnxSessionOptions = {
-        "sess_options": sess_options,
-        "providers": providers,
-        "provider_options": provider_options,
-    }
+    manager = Manager(sess_options, providers, provider_options)
 
     return manager.create_vad(
         model,
@@ -445,5 +450,5 @@ def load_vad(
         quantization=quantization,
         subfolder=subfolder,
         revision=revision,
-        config=config if any(value is not None for value in config.values()) else None,
+        config=vad_config,
     )
