@@ -53,7 +53,7 @@ class Resolver(Generic[T]):
     revision: str | None
     subfolder: Path | None
 
-    def __init__(  # noqa: C901
+    def __init__(
         self,
         model_type: type[T] | dict[str, type[T]],
         model: str | None = None,
@@ -64,13 +64,7 @@ class Resolver(Generic[T]):
         offline: bool | None = None,
     ):
         """Create model resolver."""
-        subfolder_pattern = Path(subfolder or "")
-        if subfolder_pattern.anchor or ".." in subfolder_pattern.parts:
-            msg = f"Subfolder must be a relative path without '..': {subfolder_pattern}"
-            raise ValueError(msg)
-        if subfolder_pattern.parts.count("**") > 1:
-            msg = f"At most one '**' component is allowed in subfolder: {subfolder_pattern}"
-            raise ValueError(msg)
+        subfolder_pattern = self._validate_subfolder(subfolder)
         self.revision = revision
         self._config_pattern = (subfolder_pattern / "config.json").as_posix()
         self.subfolder = None if has_magic(subfolder_pattern.as_posix()) else subfolder_pattern
@@ -93,22 +87,32 @@ class Resolver(Generic[T]):
         if not (self.repo_id or (self.offline and self.local_dir)):
             raise NoModelNameOrPathSpecifiedError
 
-        if isinstance(model_type, type):
-            self.model_type = model_type
-        elif model in model_type:
-            self.model_type = model_type[model]
-        else:
-            with self.resolve_config().open("rt", encoding="utf-8") as f:
-                config = json.load(f)
+        self.model_type = self._resolve_model_type(model_type, model)
 
-            config_model_type = config.get("model_type") if isinstance(config, dict) else None
-            if (
-                not isinstance(config_model_type, str)
-                or "/" in config_model_type
-                or config_model_type not in model_type
-            ):
-                raise InvalidModelTypeInConfigError(str(config_model_type))
-            self.model_type = model_type[config_model_type]
+    @staticmethod
+    def _validate_subfolder(subfolder: str | None) -> Path:
+        subfolder_pattern = Path(subfolder or "")
+        if subfolder_pattern.anchor or ".." in subfolder_pattern.parts:
+            msg = f"Subfolder must be a relative path without '..': {subfolder_pattern}"
+            raise ValueError(msg)
+        if subfolder_pattern.parts.count("**") > 1:
+            msg = f"At most one '**' component is allowed in subfolder: {subfolder_pattern}"
+            raise ValueError(msg)
+        return subfolder_pattern
+
+    def _resolve_model_type(self, model_type: type[T] | dict[str, type[T]], model: str | None) -> type[T]:
+        if isinstance(model_type, type):
+            return model_type
+        if model in model_type:
+            return model_type[model]
+
+        with self.resolve_config().open("rt", encoding="utf-8") as f:
+            config = json.load(f)
+
+        config_model_type = config.get("model_type") if isinstance(config, dict) else None
+        if not isinstance(config_model_type, str) or "/" in config_model_type or config_model_type not in model_type:
+            raise InvalidModelTypeInConfigError(str(config_model_type))
+        return model_type[config_model_type]
 
     def _resolve_model_path(self, snapshot_path: Path) -> Path:
         if self.subfolder is None:
