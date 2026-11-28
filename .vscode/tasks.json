@@ -6,28 +6,28 @@
         {
             "label": "uv: ruff format",
             "type": "shell",
-            "command": "uv run --no-sync ruff format",
+            "command": "uv run ruff format",
             "problemMatcher": [],
             "detail": "Format code using Ruff"
         },
         {
             "label": "uv: nbstripout",
             "type": "shell",
-            "command": "find . -name '*.ipynb' -exec uv run --no-sync nbstripout {} +",
+            "command": "find . -name '*.ipynb' -exec uv run nbstripout {} +",
             "problemMatcher": [],
             "detail": "Clean Jupyter outputs"
         },
         {
             "label": "uv: ruff check",
             "type": "shell",
-            "command": "uv run --no-sync ruff check",
+            "command": "uv run ruff check",
             "problemMatcher": [],
             "detail": "Lint with Ruff"
         },
         {
             "label": "uv: mypy",
             "type": "shell",
-            "command": "uv run --no-sync mypy .",
+            "command": "uv run mypy .",
             "problemMatcher": [],
             "detail": "Check types with mypy"
         },
@@ -68,15 +68,23 @@
             "detail": "Serve docs with mkdocs"
         },
         {
-            "label": "uv: pytest",
+            "label": "uv: pytest CPU",
             "type": "shell",
-            "command": "uv run --no-sync pytest --cov",
+            "command": "uv run --exact --extra cpu --group test-all pytest --cov",
             "problemMatcher": [],
             "group": {
                 "kind": "test",
                 "isDefault": true
             },
-            "detail": "Run all tests in the current environment (install test-all dependencies first)"
+            "detail": "Install CPU test dependencies and run all tests with coverage"
+        },
+        {
+            "label": "uv: pytest GPU",
+            "type": "shell",
+            "command": "uv run --exact --extra gpu --group test-all pytest --cov",
+            "problemMatcher": [],
+            "group": "test",
+            "detail": "Install GPU test dependencies and run all tests with coverage"
         },
         {
             "label": "clean",
