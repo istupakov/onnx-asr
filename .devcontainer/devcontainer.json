@@ -3,6 +3,10 @@
 {
 	"name": "CPU",
 	"image": "mcr.microsoft.com/devcontainers/base:trixie",
+	"runArgs": [
+		"--security-opt=seccomp=unconfined",
+		"--security-opt=apparmor=unconfined"
+	],
 	"customizations": {
 		"vscode": {
 			"extensions": [
@@ -23,5 +27,6 @@
 		"UV_PROJECT_ENVIRONMENT": "/home/vscode/.venv"
 	},
 	"postCreateCommand": "curl -LsSf https://astral.sh/uv/install.sh | sh",
-	"postStartCommand": "uv sync --extra cpu"
+	"postStartCommand": "uv sync --extra cpu",
+	"waitFor": "postStartCommand"
 }

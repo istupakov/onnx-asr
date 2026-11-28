@@ -153,9 +153,10 @@ jobs:
 
   complete:
     if: ${{ always() }}
-    needs: [lint, build, test]
+    needs: test
     runs-on: ubuntu-slim
     steps:
       - name: Check CI results
-        run: |
-          [[ '${{ join(needs.*.result, ' ') }}' == 'success success success' ]]
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: '[[ "$TEST_RESULT" == "success" ]]'
