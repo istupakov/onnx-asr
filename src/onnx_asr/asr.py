@@ -24,11 +24,13 @@ class TimestampedResult:
     text: str
     """Recognized text."""
     timestamps: list[float] | None = None
-    """Tokens timestamp list."""
+    """Tokens start timestamp list in seconds."""
     tokens: list[str] | None = None
     """Tokens list."""
     logprobs: list[float] | None = None
     """Tokens logprob list."""
+    end_timestamps: list[float] | None = None
+    """Tokens end timestamp list in seconds."""
 
 
 class AsrConfig(TypedDict, total=False):
@@ -138,17 +140,28 @@ class _AsrWithDecoding(BaseAsr):
     @abstractmethod
     def _decoding(
         self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[tuple[Iterable[int], Iterable[int] | None, Iterable[float] | None]]: ...
+    ) -> Iterator[tuple[Iterable[int], Iterable[int] | None, Iterable[float] | None, Iterable[int] | None]]: ...
 
     def _decode_tokens(
-        self, ids: Iterable[int], indices: Iterable[int] | None, logprobs: Iterable[float] | None
+        self,
+        ids: Iterable[int],
+        indices: Iterable[int] | None,
+        logprobs: Iterable[float] | None,
+        end_indices: Iterable[int] | None,
     ) -> TimestampedResult:
         tokens = [self._vocab[i] for i in ids]
         text = re.sub(self.DECODE_SPACE_PATTERN, lambda x: " " if x.group(1) else "", "".join(tokens))
         timestamps = (
             None if indices is None else (self.window_step * self._subsampling_factor * np.asarray(indices)).tolist()
         )
-        return TimestampedResult(text, timestamps, tokens, None if logprobs is None else np.asarray(logprobs).tolist())
+        end_timestamps = (
+            None
+            if end_indices is None
+            else (self.window_step * self._subsampling_factor * np.asarray(end_indices)).tolist()
+        )
+        return TimestampedResult(
+            text, timestamps, tokens, None if logprobs is None else np.asarray(logprobs).tolist(), end_timestamps
+        )
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
@@ -160,20 +173,24 @@ class _AsrWithDecoding(BaseAsr):
 class _AsrWithCtcDecoding(_AsrWithDecoding):
     def _decoding(
         self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[tuple[Iterable[int], Iterable[int], Iterable[float]]]:
+    ) -> Iterator[tuple[Iterable[int], Iterable[int], Iterable[float], Iterable[int]]]:
         assert encoder_out.shape[-1] <= self._vocab_size
         assert encoder_out.shape[1] >= max(encoder_out_lens)
 
         batch_tokens = encoder_out.argmax(axis=-1)
         batch_mask = np.arange(batch_tokens.shape[1])[None, :] < encoder_out_lens[:, None]
+        batch_end_mask = np.arange(batch_tokens.shape[1])[None, :] + 1 == encoder_out_lens[:, None]
         batch_mask &= batch_tokens != self._blank_idx
         batch_logprobs = np.take_along_axis(encoder_out, batch_tokens[:, :, None], axis=-1).squeeze(axis=-1)
         batch_logprobs = np.where(batch_mask, batch_logprobs, 0.0)
+        batch_end_mask |= np.diff(batch_tokens, axis=-1, append=self._blank_idx) != 0
+        batch_end_mask &= batch_mask
         batch_mask &= np.diff(batch_tokens, axis=-1, prepend=self._blank_idx) != 0
         for i in range(encoder_out.shape[0]):
             mask = batch_mask[i]
             idx = np.flatnonzero(mask)
-            yield batch_tokens[i][mask], idx, np.add.reduceat(batch_logprobs[i], idx)
+            end_idx = np.flatnonzero(batch_end_mask[i]) + 1
+            yield batch_tokens[i][mask], idx, np.add.reduceat(batch_logprobs[i], idx), end_idx
 
 
 class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
@@ -191,7 +208,7 @@ class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
 
     def _decoding(
         self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[tuple[Iterable[int], Iterable[int], Iterable[float] | None]]:
+    ) -> Iterator[tuple[Iterable[int], Iterable[int], Iterable[float] | None, Iterable[int]]]:
         need_logprobs = kwargs.get("need_logprobs")
         if self.clamp_encoder_out_lens:  # Low-precision inference may overestimate encoder output lengths.
             encoder_out_lens = np.minimum(encoder_out_lens, encoder_out.shape[1])
@@ -202,6 +219,7 @@ class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
             tokens: list[int] = []
             timestamps: list[int] = []
             logprobs: list[float] = []
+            end_timestamps: list[int] = []
 
             t = 0
             emitted_tokens = 0
@@ -215,6 +233,7 @@ class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
                     prev_state = state
                     tokens.append(int(token))
                     timestamps.append(t)
+                    end_timestamps.append(t + (1 if step < 0 else step))
                     emitted_tokens += 1
                     if need_logprobs:
                         logprobs.append(log_softmax(logits)[token])
@@ -226,4 +245,4 @@ class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
                     t += 1
                     emitted_tokens = 0
 
-            yield tokens, timestamps, logprobs if need_logprobs else None
+            yield tokens, timestamps, logprobs if need_logprobs else None, end_timestamps

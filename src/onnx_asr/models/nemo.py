@@ -225,7 +225,7 @@ class NemoConformerAED(_NemoConformer):
         encoder_mask: npt.NDArray[np.int64],
         /,
         **kwargs: object | None,
-    ) -> Iterator[tuple[Iterable[int], None, Iterable[float]]]:
+    ) -> Iterator[tuple[Iterable[int], None, Iterable[float], None]]:
         batch_size = encoder_embeddings.shape[0]
         batch_tokens = np.repeat(self._transcribe_input, batch_size, axis=0)
 
@@ -263,4 +263,5 @@ class NemoConformerAED(_NemoConformer):
                 [id for id in tokens if not self._vocab[id].startswith("<|")],
                 None,
                 logprobs[tokens != self._eos_token_id],
+                None,
             )
