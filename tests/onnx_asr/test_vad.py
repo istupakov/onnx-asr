@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from typing import Literal, get_args
+from unittest.mock import Mock
 
 import numpy as np
 import numpy.typing as npt
@@ -7,6 +8,7 @@ import pytest
 
 import onnx_asr
 from onnx_asr.adapters import TextResultsAsrAdapter
+from onnx_asr.asr import TimestampedResult
 from onnx_asr.loader import VadNames
 from onnx_asr.vad import BaseVad, SegmentResult, TimestampedSegmentResult, Vad
 
@@ -73,6 +75,25 @@ def test_merge_segments_preserves_max_duration_splitting(base_vad: BaseVad) -> N
     )
 
     assert result == [(50, 550), (450, 950)]
+
+
+@pytest.mark.parametrize("end_timestamps", [[0.01], None])
+def test_vad_preserves_token_end_timestamps(
+    base_vad: BaseVad, monkeypatch: pytest.MonkeyPatch, end_timestamps: list[float] | None
+) -> None:
+    segments = [(160, 480), (640, 960)]
+    monkeypatch.setattr(base_vad, "segment_batch", lambda *_args, **_kwargs: iter([iter(segments)]))
+    result = TimestampedResult("a", [0.005], ["a"], [-0.2], end_timestamps)
+    asr = Mock()
+    asr.recognize_batch.return_value = iter([result, result])
+
+    batches = base_vad.recognize_batch(asr, np.zeros((1, 1600), dtype=np.float32), np.array([1600]), 16_000, {})
+    actual = list(next(batches))
+
+    assert actual == [
+        TimestampedSegmentResult(start / 16_000, end / 16_000, "a", [0.005], ["a"], [-0.2], end_timestamps)
+        for start, end in segments
+    ]
 
 
 @pytest.fixture(scope="module")
