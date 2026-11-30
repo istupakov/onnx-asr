@@ -5,8 +5,8 @@ Save the model according to the instructions below and add config.json:
 ```json
 {
     "model_type": "nemo-conformer-rnnt", // See "Supported model types"
-    "features_size": 80, // Size of preprocessor features for Whisper or Nemo models, supported 80 and 128
-    "subsampling_factor": 8, // Subsampling factor - 4 for conformer models and 8 for fastconformer and parakeet models
+    "features_size": 80, // Number of mel features: NeMo 64/80/128, Whisper 80/128
+    "subsampling_factor": 8, // Encoder subsampling: 2 for QuartzNet/Jasper, 4 for Conformer, 8 for FastConformer/Parakeet
     "max_tokens_per_step": 10 // Max tokens per step for RNN-T decoder
 }
 ```
@@ -89,6 +89,10 @@ optimum-cli export onnx --model openai/whisper-base ./whisper-onnx
 
 ## HuggingFace Wav2Vec2 CTC
 
+> [!NOTE]
+> These conversion instructions were contributed by [JarbasAI](https://github.com/JarbasAl).
+> The project maintainer has not personally tested this conversion procedure.
+
 Install **transformers** and **torch**:
 
 ```sh
@@ -162,10 +166,14 @@ with (onnx_dir / "config.json").open("wt") as f:
 The pad token becomes `<blk>` (CTC blank, auto-detected by the vocab loader) and the
 word-delimiter token (`|`) becomes `▁`, which onnx-asr converts to a literal space
 when decoding. `subsampling_factor` is the product of the feature-encoder conv strides
-(320 for the standard wav2vec2/XLS-R conv stack) and is only used to scale token
-timestamps.
+(320 for the standard wav2vec2/XLS-R conv stack). It is used to estimate valid output
+lengths and scale token timestamps.
 
 ## Nvidia NeMo QuartzNet/Jasper
+
+> [!NOTE]
+> These conversion instructions were contributed by [JarbasAI](https://github.com/JarbasAl).
+> The project maintainer has not personally tested this conversion procedure.
 
 Install **NeMo Toolkit**:
 
@@ -212,9 +220,16 @@ with Path(onnx_dir, "config.json").open("wt") as f:
     )
 ```
 
-`features_size` is 64 for QuartzNet15x5 and Jasper10x5, and onnx-asr then uses the
-`nemo64` preprocessor. `subsampling_factor` is 2, the stride of the first convolution;
-it only scales token timestamps.
+`features_size` is 64 for QuartzNet15x5 and Jasper10x5. onnx-asr uses the `nemo64`
+preprocessor with a 20 ms Hann window, a 10 ms frame step, a 512-point FFT, and
+per-feature normalization. NeMo models with 80 or 128 mel features use a 25 ms window.
+`subsampling_factor` is 2, the stride of the first convolution; it determines valid
+output lengths for CTC decoding and scales token timestamps.
+
+With convolution masks disabled in the exported graph, padding can affect valid
+output frames when recordings of different lengths are processed in a batch. A
+recording may therefore produce different results alone and in a batch. Process
+recordings individually when results must not depend on other recordings in a batch.
 
 Do not ship a dynamically quantized variant of these models. The architecture is
 convolution dominated, so dynamic quantization produces `ConvInteger` nodes that the

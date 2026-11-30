@@ -142,6 +142,8 @@ class NemoPreprocessorNumpy(_NumpyPreprocessor):
     def __init__(self, name: str):  # noqa: D107
         assert name.startswith("nemo")
         super().__init__(name)
+        if name == "nemo64":
+            self._win_length = 320
 
     def __call__(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]

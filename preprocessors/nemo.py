@@ -9,6 +9,7 @@ from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
 
 sample_rate = 16_000
 n_fft = 512
+win_length64 = 320
 win_length = 400
 hop_length = 160
 preemph = 0.97
@@ -23,6 +24,9 @@ melscale_fbanks80 = melscale_fbanks(n_fft // 2 + 1, 0, sample_rate // 2, 80, sam
 )
 melscale_fbanks128 = melscale_fbanks(n_fft // 2 + 1, 0, sample_rate // 2, 128, sample_rate, "slaney", "slaney").astype(
     np.float32
+)
+stft_conv_weights_nemo64 = stft_conv_weights(
+    np.pad(np.hanning(win_length64), ((n_fft - win_length64) // 2, (n_fft - win_length64) // 2)).astype(np.float32)
 )
 stft_conv_weights_nemo = stft_conv_weights(
     np.pad(np.hanning(win_length), (n_fft // 2 - win_length // 2, n_fft // 2 - win_length // 2)).astype(np.float32)
@@ -44,6 +48,7 @@ def nemo_preprocessor(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
     melscale_fbanks: FLOAT[n_fft // 2 + 1, "M"],
+    window_length: INT64,
 ):
     if preemph != 0.0:
         timemask = op.Range(0, op.Squeeze(op.Shape(waveforms, start=1, end=2)), 1) < op.Unsqueeze(
@@ -57,8 +62,8 @@ def nemo_preprocessor(
         pads=op.Constant(value=[0, n_fft // 2, 0, n_fft // 2]),
     )
     hann_window = op.Pad(
-        op.HannWindow(win_length, periodic=0),
-        pads=op.Constant(value=[n_fft // 2 - win_length // 2, n_fft // 2 - win_length // 2]),
+        op.HannWindow(window_length, periodic=0),
+        pads=op.Expand((n_fft - window_length) / 2, [2]),
     )
     image = op.STFT(waveforms, hop_length, hann_window)
     spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
@@ -79,6 +84,7 @@ def NemoPreprocessor64(
         waveforms,
         waveforms_lens,
         melscale_fbanks64,
+        win_length64,
     )
     return features, features_lens
 
@@ -92,6 +98,7 @@ def NemoPreprocessor80(
         waveforms,
         waveforms_lens,
         melscale_fbanks80,
+        win_length,
     )
     return features, features_lens
 
@@ -105,6 +112,7 @@ def NemoPreprocessor128(
         waveforms,
         waveforms_lens,
         melscale_fbanks128,
+        win_length,
     )
     return features, features_lens
 
@@ -145,7 +153,7 @@ def NemoPreprocessor64Conv(
         waveforms,
         waveforms_lens,
         melscale_fbanks64,
-        stft_conv_weights_nemo,
+        stft_conv_weights_nemo64,
     )
     return features, features_lens
 

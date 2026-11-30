@@ -36,7 +36,7 @@ class _NemoConformer(_AsrWithDecoding):
 
 
 class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
-    """NeMo Conformer CTC model implementations."""
+    """NeMo CTC model implementation."""
 
     def __init__(  # noqa: D107
         self,
@@ -48,8 +48,7 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
         self._model = rt.InferenceSession(
             model_files["model"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
         )
-        # QuartzNet/Jasper exports (masked convolutions disabled) have no
-        # "length" input — the graph is time-mask free.
+        # Some convolutional CTC exports omit the length input.
         self._model_has_length = any(i.name == "length" for i in self._model.get_inputs())
 
     @staticmethod
@@ -60,10 +59,9 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
     def _encode(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
-        inputs: dict[str, npt.NDArray[np.float32] | npt.NDArray[np.int64]] = {"audio_signal": features}
-        if self._model_has_length:
-            inputs["length"] = features_lens
-        (logprobs,) = self._model.run(["logprobs"], inputs)
+        (logprobs,) = self._model.run(
+            ["logprobs"], {"audio_signal": features} | ({"length": features_lens} if self._model_has_length else {})
+        )
         assert is_float32_array(logprobs)
         return logprobs, (features_lens - 1) // self._subsampling_factor + 1
 

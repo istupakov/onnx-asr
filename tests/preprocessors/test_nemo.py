@@ -17,11 +17,19 @@ def n_mels(request):
 
 @pytest.fixture(scope="module")
 def preprocessor_origin(n_mels):
+    # Checkpoint settings: QuartzNet/Jasper use 20 ms; Conformer uses 25 ms.
     preprocessor = AudioToMelSpectrogramPreprocessor(
-        window_size=nemo.win_length / nemo.sample_rate,
-        window_stride=nemo.hop_length / nemo.sample_rate,
+        sample_rate=16_000,
+        window_size=0.02 if n_mels == 64 else 0.025,
+        window_stride=0.01,
         features=n_mels,
-        n_fft=nemo.n_fft,
+        n_fft=512,
+        window="hann",
+        normalize="per_feature",
+        preemph=0.97,
+        dither=0.0,
+        log_zero_guard_type="add",
+        log_zero_guard_value=2**-24,
         pad_to=0,
     )
     preprocessor.eval()
@@ -29,6 +37,7 @@ def preprocessor_origin(n_mels):
 
 
 def preprocessor_torch(waveforms, lens, n_mels):
+    win_length = 320 if n_mels == 64 else 400
     waveforms = torch.from_numpy(waveforms)
     if nemo.preemph != 0.0:
         timemask = torch.arange(waveforms.shape[-1]).unsqueeze(0) < torch.from_numpy(lens).unsqueeze(1)
@@ -38,10 +47,10 @@ def preprocessor_torch(waveforms, lens, n_mels):
     spectrogram = torchaudio.functional.spectrogram(
         waveforms,
         pad=0,
-        window=torch.hann_window(nemo.win_length, periodic=False),
+        window=torch.hann_window(win_length, periodic=False),
         n_fft=nemo.n_fft,
         hop_length=nemo.hop_length,
-        win_length=nemo.win_length,
+        win_length=win_length,
         power=2,
         normalized=False,
         pad_mode="constant",
