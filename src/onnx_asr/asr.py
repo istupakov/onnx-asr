@@ -1,7 +1,6 @@
 """Base ASR classes."""
 
 import json
-import re
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -108,7 +107,6 @@ class BaseAsr(Asr):
 
 
 class _AsrWithDecoding(BaseAsr):
-    DECODE_SPACE_PATTERN = re.compile(r"\A\s|\s\B|(\s)\b")
     window_step = 0.01
 
     def __init__(
@@ -150,7 +148,7 @@ class _AsrWithDecoding(BaseAsr):
         end_indices: Iterable[int] | None,
     ) -> TimestampedResult:
         tokens = [self._vocab[i] for i in ids]
-        text = re.sub(self.DECODE_SPACE_PATTERN, lambda x: " " if x.group(1) else "", "".join(tokens))
+        text = "".join(tokens).lstrip(" ")
         timestamps = (
             None if indices is None else (self.window_step * self._subsampling_factor * np.asarray(indices)).tolist()
         )
