@@ -35,7 +35,7 @@ Key features of **onnx-asr** include:
 * Provides a simple command-line interface ([CLI](https://istupakov.github.io/onnx-asr/usage/#cli))
 
 > [!NOTE]
-> Supports **Parakeet v2 (En) / v3 (Multilingual)**, **Canary v1/v2 (Multilingual)**, **GigaAM v2/v3 (Ru)**, and **GigaAM Multilingual** models!
+> Supports **Parakeet v2 (En) / v3 (Multilingual)**, **Canary v1/v2 (Multilingual)**, **GigaAM v2/v3/v4 (Ru)**, and **GigaAM Multilingual** models!
 
 > [!TIP]
 > Try the onnx-asr demo on Hugging Face Spaces:
@@ -74,7 +74,7 @@ See the [Installation Guide](https://istupakov.github.io/onnx-asr/installation/)
 The package supports the following modern ASR model architectures. See [supported model names](https://istupakov.github.io/onnx-asr/usage/#supported-model-names) for a complete list and the [model comparison](https://istupakov.github.io/onnx-asr/comparison/) for comparisons with the original implementations.
 
 * NVIDIA NeMo Conformer/FastConformer/Parakeet/Canary (with CTC, RNN-T, TDT, and Transformer decoders)
-* GigaChat GigaAM v2/v3/Multilingual (with CTC and RNN-T decoders, including E2E versions)
+* GigaChat GigaAM v2/v3/v4/Multilingual (with CTC and RNN-T decoders, including E2E versions)
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
 * HuggingFace Wav2Vec2 (with a CTC decoder)
@@ -93,12 +93,12 @@ The Hugging Face community publishes additional onnx-asr-compatible language fin
 
 **Inverse Real-Time Factor (RTFx)** is the ratio of audio duration to processing time. An RTFx greater than 1 indicates faster-than-real-time processing; higher values indicate better performance.
 
-| Model               | 9800X3D CPU (RTFx) | Cortex A53 CPU (RTFx) | T4 CUDA (RTFx) | RTX 5070 Ti TensorRT (RTFx) |
-|---------------------|---------|---------|---------|----------|
-| NeMo Parakeet v2/v3 | 36      | 1.0     | 57      | 320      |
-| NeMo Canary v2      | 8       | N/A     | 21      | 36       |
-| GigaAM v3 CTC       | 59      | 1.6     | 84      | 1370     |
-| GigaAM v3 RNN-T     | 43      | 1.5     | 40      | 130      |
+| Model                 | 9800X3D CPU (RTFx) | Cortex A53 CPU (RTFx) | T4 CUDA (RTFx) | RTX 5070 Ti TensorRT (RTFx) |
+|-----------------------|---------|---------|---------|-------------|
+| NeMo Parakeet v2/v3   | 36      | 1.0     | 57      | 320         |
+| NeMo Canary v2        | 8       | N/A     | 21      | 36          |
+| GigaAM v2/v3/v4 CTC   | 55      | 1.6     | 84      | 1370        |
+| GigaAM v2/v3/v4 RNN-T | 38      | 1.5     | 40      | 122/166(v4) |
 
 See the [Benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/) page for detailed performance benchmarks.
 

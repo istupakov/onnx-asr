@@ -41,7 +41,7 @@ with Path(onnx_dir, "vocab.txt").open("wt") as f:
         f.write(f"{token} {i}\n")
 ```
 
-## GigaChat GigaAM v2/v3
+## GigaChat GigaAM v2/v3/v4
 
 Install **GigaAM**:
 
@@ -50,26 +50,15 @@ git clone https://github.com/salute-developers/GigaAM.git
 pip install ./GigaAM --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
-Download model and export to ONNX format:
+Download model and export to ONNX format from the repository root:
 
 ```py
-import gigaam
-from pathlib import Path
+from wrappers.gigaam import GigaamASR
 
-onnx_dir = "gigaam-onnx"
-model_type = "rnnt"  # or "ctc"
-
-model = gigaam.load_model(
-    model_type,
-    fp16_encoder=False,  # only fp32 tensors
-    use_flash=False,  # disable flash attention
-)
-model.to_onnx(dir_path=onnx_dir)
-
-with Path(onnx_dir, "v2_vocab.txt").open("wt") as f:
-    for i, token in enumerate(["\u2581", *(chr(ord("а") + i) for i in range(32)), "<blk>"]):
-        f.write(f"{token} {i}\n")
+GigaamASR("v4_ctc").export("gigaam-onnx")
 ```
+
+The wrapper saves ONNX models, vocabularies and `config.json`. For v4, both raw and E2E heads are exported using Dynamo with opset 20. Other models use the standard GigaAM `to_onnx` export. See the [original documentation](https://github.com/salute-developers/GigaAM) for the full list of models.
 
 ## OpenAI Whisper (with `onnxruntime` export)
 
