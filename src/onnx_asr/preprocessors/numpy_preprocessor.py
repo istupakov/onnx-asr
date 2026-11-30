@@ -23,8 +23,6 @@ class _NumpyPreprocessor:
             np.load(file) as data,
         ):
             self._melscale_fbanks = data[name]
-            if name == "gigaam_v3":
-                self._window = data["gigaam_v3_window"]
 
 
 class GigaamPreprocessorNumpy(_NumpyPreprocessor):
@@ -36,13 +34,11 @@ class GigaamPreprocessorNumpy(_NumpyPreprocessor):
     _clamp_max = 1e9
 
     def __init__(self, name: str):  # noqa: D107
-        assert name in ("gigaam_v2", "gigaam_v3")
+        assert name in ("gigaam_v2", "gigaam_v4")
         super().__init__(name)
         self._v2 = name == "gigaam_v2"
         self._n_fft = self._sample_rate // (40 if self._v2 else 50)
-        self._win_length = self._n_fft
-        if self._v2:
-            self._window = np.hanning(self._win_length + 1)[:-1].astype(np.float32)
+        self._window = np.hanning(self._n_fft + 1)[:-1].astype(np.float32)
 
     def __call__(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
@@ -51,16 +47,14 @@ class GigaamPreprocessorNumpy(_NumpyPreprocessor):
         if self._v2:
             waveforms = np.pad(waveforms, ((0, 0), (self._n_fft // 2, self._n_fft // 2)), mode="reflect")
 
-        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._win_length, axis=1)[
-            :, :: self._hop_length
-        ]
+        strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._n_fft, axis=1)[:, :: self._hop_length]
         strided_input = strided_input * self._window
         spectrum = np.abs(np.fft.rfft(strided_input, self._n_fft)).astype(np.float32) ** 2
 
         mel_energies = np.matmul(spectrum, self._melscale_fbanks)
 
         return np.log(np.clip(mel_energies, self._clamp_min, self._clamp_max)).transpose(0, 2, 1), (
-            waveforms_lens - (0 if self._v2 else self._win_length)
+            waveforms_lens - (0 if self._v2 else self._n_fft)
         ) // self._hop_length + 1
 
 

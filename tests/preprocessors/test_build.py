@@ -54,4 +54,13 @@ def test_save_fbanks(tmp_path: Path):
 
     assert filename.exists()
     with np.load(filename) as data:
-        assert len(data.keys()) == 9
+        assert set(data.files) == {
+            "gigaam_v2",
+            "gigaam_v4",
+            "kaldi",
+            "wespeaker",
+            "nemo80",
+            "nemo128",
+            "whisper80",
+            "whisper128",
+        }
