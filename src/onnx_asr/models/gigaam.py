@@ -9,7 +9,7 @@ import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
 from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
-from onnx_asr.utils import is_float32_array, is_int32_array
+from onnx_asr.utils import is_float32_array, is_int32_array, is_int64_array
 
 
 class _GigaamV2(_AsrWithDecoding):
@@ -56,6 +56,28 @@ class GigaamV2Ctc(_AsrWithCtcDecoding, _GigaamV2):
         (log_probs,) = self._model.run(["log_probs"], {"features": features, "feature_lengths": features_lens})
         assert is_float32_array(log_probs)
         return log_probs, (features_lens - 1) // self._subsampling_factor + 1
+
+
+class GigaamV4Ctc(GigaamV2Ctc):
+    """GigaAM v4 CTC with the raw head."""
+
+    _head = "raw"
+
+    @staticmethod
+    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
+        suffix = "?" + quantization if quantization else ""
+        return {"model": f"v4_ctc{suffix}.onnx", "vocab": "v4_ctc_vocab.txt"}
+
+    def _encode(
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        log_probs, lengths = self._model.run(
+            [f"{self._head}_log_probs", "encoded_lengths"],
+            {"features": features, "feature_lengths": features_lens},
+        )
+        assert is_float32_array(log_probs)
+        assert is_int64_array(lengths)
+        return log_probs, lengths
 
 
 _STATE_TYPE = list[npt.NDArray[np.float32]]
@@ -157,6 +179,37 @@ class GigaamV3E2eRnnt(GigaamV2Rnnt):
             "decoder": f"v3_e2e_rnnt_decoder{suffix}.onnx",
             "joint": f"v3_e2e_rnnt_joint{suffix}.onnx",
             "vocab": "v3_e2e_rnnt_vocab.txt",
+        }
+
+
+class GigaamV4E2eCtc(GigaamV4Ctc):
+    """GigaAM v4 CTC with the e2e head."""
+
+    _head = "e2e"
+
+    @staticmethod
+    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
+        return GigaamV4Ctc._get_model_files(quantization) | {"vocab": "v4_ctc_e2e_vocab.txt"}
+
+
+class GigaamV4Rnnt(GigaamV2Rnnt):
+    """GigaAM v4 RNN-T with the raw head."""
+
+    @staticmethod
+    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
+        return GigaamV2Rnnt._get_model_files(quantization) | {"vocab": "v4_rnnt_vocab.txt"}
+
+
+class GigaamV4E2eRnnt(GigaamV4Rnnt):
+    """GigaAM v4 RNN-T with the e2e head."""
+
+    @staticmethod
+    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
+        suffix = "?" + quantization if quantization else ""
+        return GigaamV4Rnnt._get_model_files(quantization) | {
+            "decoder": f"v4_rnnt_e2e_decoder{suffix}.onnx",
+            "joint": f"v4_rnnt_e2e_joint{suffix}.onnx",
+            "vocab": "v4_rnnt_e2e_vocab.txt",
         }
 
 

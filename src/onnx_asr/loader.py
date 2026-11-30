@@ -9,7 +9,17 @@ import onnxruntime as rt
 
 from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter
 from onnx_asr.asr import Asr, Preprocessor
-from onnx_asr.models.gigaam import GigaamMultilingualCtc, GigaamV2Ctc, GigaamV2Rnnt, GigaamV3E2eCtc, GigaamV3E2eRnnt
+from onnx_asr.models.gigaam import (
+    GigaamMultilingualCtc,
+    GigaamV2Ctc,
+    GigaamV2Rnnt,
+    GigaamV3E2eCtc,
+    GigaamV3E2eRnnt,
+    GigaamV4Ctc,
+    GigaamV4E2eCtc,
+    GigaamV4E2eRnnt,
+    GigaamV4Rnnt,
+)
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 from onnx_asr.models.pyannote import PyAnnoteVad
@@ -41,6 +51,10 @@ AsrNames = Literal[
     "gigaam-v3-rnnt",
     "gigaam-v3-e2e-ctc",
     "gigaam-v3-e2e-rnnt",
+    "gigaam-v4-ctc",
+    "gigaam-v4-rnnt",
+    "gigaam-v4-e2e-ctc",
+    "gigaam-v4-e2e-rnnt",
     "gigaam-multilingual-ctc",
     "gigaam-multilingual-large-ctc",
     "nemo-fastconformer-ru-ctc",
@@ -107,6 +121,10 @@ def create_asr_resolver(
         "gigaam-v3-rnnt": GigaamV2Rnnt,
         "gigaam-v3-e2e-ctc": GigaamV3E2eCtc,
         "gigaam-v3-e2e-rnnt": GigaamV3E2eRnnt,
+        "gigaam-v4-ctc": GigaamV4Ctc,
+        "gigaam-v4-e2e-ctc": GigaamV4E2eCtc,
+        "gigaam-v4-rnnt": GigaamV4Rnnt,
+        "gigaam-v4-e2e-rnnt": GigaamV4E2eRnnt,
         "gigaam-multilingual-ctc": GigaamMultilingualCtc,
         "gigaam-multilingual-large-ctc": GigaamMultilingualCtc,
         "nemo-fastconformer-ru-ctc": NemoConformerCtc,
@@ -353,6 +371,8 @@ def load_model(
                 GigaAM v2 (`gigaam-v2-ctc` | `gigaam-v2-rnnt`)
                 GigaAM v3 (`gigaam-v3-ctc` | `gigaam-v3-rnnt` |
                            `gigaam-v3-e2e-ctc` | `gigaam-v3-e2e-rnnt`)
+                GigaAM v4 (`gigaam-v4-ctc` | `gigaam-v4-e2e-ctc` |
+                           `gigaam-v4-rnnt` | `gigaam-v4-e2e-rnnt`)
                 GigaAM Multilingual (`gigaam-multilingual-ctc` | `gigaam-multilingual-large-ctc`)
                 Kaldi Transducer (`kaldi-rnnt`)
                 NeMo Conformer (`nemo-conformer-ctc` | `nemo-conformer-rnnt` | `nemo-conformer-tdt` |
