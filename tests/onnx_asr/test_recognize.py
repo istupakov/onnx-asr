@@ -14,6 +14,7 @@ models = [
     "gigaam-v2-rnnt",
     "nemo-fastconformer-ru-ctc",
     "nemo-fastconformer-ru-rnnt",
+    "OpenVoiceOS/stt_en_quartznet15x5_onnx",
     "alphacep/vosk-model-ru",
     "alphacep/vosk-model-small-ru",
     "t-tech/t-one",
@@ -29,7 +30,7 @@ models = [
 @pytest.fixture(scope="module", params=models)
 def model(request: pytest.FixtureRequest) -> TextResultsAsrAdapter:
     match request.param:
-        case "t-tech/t-one":
+        case "t-tech/t-one" | "OpenVoiceOS/stt_en_quartznet15x5_onnx":
             return onnx_asr.load_model(request.param)
         case "onnx-community/whisper-tiny":
             return onnx_asr.load_model(request.param, quantization="uint8")
