@@ -27,7 +27,7 @@ def save_onnx(
 def save_preprocessor_models(preprocessors_dir: Path, version: str) -> None:
     preprocessors = {
         "gigaam_v2.onnx": gigaam.GigaamPreprocessorV2,
-        "gigaam_v3.onnx": gigaam.GigaamPreprocessorV3,
+        "gigaam_v4.onnx": gigaam.GigaamPreprocessorV4,
         "kaldi.onnx": kaldi.KaldiPreprocessorFast,
         "wespeaker.onnx": kaldi.WespeakerPreprocessor,
         "nemo80.onnx": nemo.NemoPreprocessor80,
@@ -35,7 +35,7 @@ def save_preprocessor_models(preprocessors_dir: Path, version: str) -> None:
         "whisper80.onnx": whisper.WhisperPreprocessor80,
         "whisper128.onnx": whisper.WhisperPreprocessor128,
         "gigaam_v2_conv.onnx": gigaam.GigaamPreprocessorV2Conv,
-        "gigaam_v3_conv.onnx": gigaam.GigaamPreprocessorV3Conv,
+        "gigaam_v4_conv.onnx": gigaam.GigaamPreprocessorV4Conv,
         "kaldi_conv.onnx": kaldi.KaldiPreprocessorFastConv,
         "nemo80_conv.onnx": nemo.NemoPreprocessor80Conv,
         "nemo128_conv.onnx": nemo.NemoPreprocessor128Conv,
@@ -61,8 +61,7 @@ def save_resampler_models(preprocessors_dir: Path, version: str) -> None:
 def save_fbanks(preprocessors_dir: Path) -> None:
     fbanks = {
         "gigaam_v2": gigaam.melscale_fbanks_v2,
-        "gigaam_v3": gigaam.melscale_fbanks_v3,
-        "gigaam_v3_window": gigaam.hann_window_v3,
+        "gigaam_v4": gigaam.melscale_fbanks_v4,
         "kaldi": kaldi.kaldi_mel_banks,
         "wespeaker": kaldi.wespeaker_mel_banks,
         "nemo80": nemo.melscale_fbanks80,

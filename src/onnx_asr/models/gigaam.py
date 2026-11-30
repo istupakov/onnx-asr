@@ -21,7 +21,7 @@ class _GigaamV2(_AsrWithDecoding):
     def _preprocessor_name(self) -> str:
         assert self.config.get("features_size", 64) == 64
         version = self.config.get("version", "v2")
-        return f"gigaam_{version}"
+        return f"gigaam_{version}" if version != "v3" else "gigaam_v4"
 
     @property
     def _subsampling_factor(self) -> int:
