@@ -35,7 +35,7 @@ Key features of **onnx-asr** include:
 * Provides a simple command-line interface ([CLI](https://istupakov.github.io/onnx-asr/usage/#cli))
 
 > [!NOTE]
-> Supports **Parakeet v2 (En) / v3 (Multilingual)**, **Canary v1/v2 (Multilingual)**, **GigaAM v2/v3/v4 (Ru)**, and **GigaAM Multilingual** models!
+> Supports **Parakeet v2 (En) / v3 (Multilingual)**, **Canary v1/v2 (Multilingual)**, **GigaAM v2/v3/v4 (Ru)**, and **GigaAM Multilingual v1/v2** models!
 
 > [!TIP]
 > Try the onnx-asr demo on Hugging Face Spaces:
@@ -74,7 +74,7 @@ See the [Installation Guide](https://istupakov.github.io/onnx-asr/installation/)
 The package supports the following modern ASR model architectures. See [supported model names](https://istupakov.github.io/onnx-asr/usage/#supported-model-names) for a complete list and the [model comparison](https://istupakov.github.io/onnx-asr/comparison/) for comparisons with the original implementations.
 
 * NVIDIA NeMo Conformer/FastConformer/Parakeet/Canary (with CTC, RNN-T, TDT, and Transformer decoders)
-* GigaChat GigaAM v2/v3/v4/Multilingual (with CTC and RNN-T decoders, including E2E versions)
+* GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2 (with CTC and RNN-T decoders, including E2E versions)
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
 * HuggingFace Wav2Vec2 (with a CTC decoder)
