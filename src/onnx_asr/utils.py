@@ -88,6 +88,14 @@ class InvalidModelTypeInConfigError(ModelLoadingError, ValueError):
         super().__init__(f"Invalid model type '{model_type}' in config.json.")
 
 
+class LanguageNotSupportedError(ValueError):
+    """Language not supported by model error."""
+
+    def __init__(self, language: str, languages: list[str]) -> None:
+        """Create error."""
+        super().__init__(f"Language '{language}' not supported, expected one of {languages}.")
+
+
 class AudioLoadingError(ValueError):
     """Audio loading error."""
 

@@ -9,7 +9,7 @@ import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
 from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
-from onnx_asr.utils import is_float32_array, is_int32_array, is_int64_array
+from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, is_int64_array
 
 
 class _GigaamV2(_AsrWithDecoding):
@@ -267,6 +267,8 @@ class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
             language = self._default_language
         assert isinstance(language, str)
         codes = {code.strip().lower() for code in language.split("-")}
+        if not codes <= self._language_vectors.keys():
+            raise LanguageNotSupportedError(language, sorted(self._language_vectors))
         vector = np.mean([self._language_vectors[code] for code in codes], axis=0, keepdims=True)
         inputs = super()._encoder_inputs(features, features_lens, **kwargs)
         inputs["language_vector"] = np.repeat(vector, features.shape[0], axis=0)

@@ -120,3 +120,12 @@ def test_preprocessor_options(
     result = model.recognize([waveform] * 2)
     assert isinstance(result, list)
     assert all(isinstance(item, str) for item in result)
+
+
+def test_language_not_supported_error() -> None:
+    model = onnx_asr.load_model("gigaam-multilingual-v2-rnnt", quantization="int8")
+    rng = np.random.default_rng(0)
+    waveform = rng.random((1 * 16_000), dtype=np.float32)
+
+    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError):
+        model.recognize(waveform, language="ru-xx")
