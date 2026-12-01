@@ -13,6 +13,8 @@ Save the model according to the instructions below and add config.json:
 
 Then you can upload the model into Hugging Face and use `load_model` to download it.
 
+Optionally, simplify and optimize the exported ONNX graphs with [OnnxSlim](https://github.com/inisis/OnnxSlim). Check recognition results after optimization.
+
 ## Nvidia NeMo Conformer/FastConformer/Parakeet
 
 Install **NeMo Toolkit**:
@@ -41,7 +43,7 @@ with Path(onnx_dir, "vocab.txt").open("wt") as f:
         f.write(f"{token} {i}\n")
 ```
 
-## GigaChat GigaAM v2/v3/v4
+## GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2
 
 Install **GigaAM**:
 
@@ -56,9 +58,10 @@ Download model and export to ONNX format from the repository root:
 from wrappers.gigaam import GigaamASR
 
 GigaamASR("v4_ctc").export("gigaam-onnx")
+# GigaamASR("multilingual_v2_rnnt").export("gigaam-multilingual-v2-onnx")
 ```
 
-The wrapper saves ONNX models, vocabularies and `config.json`. For v4, both raw and E2E heads are exported using Dynamo with opset 20. Other models use the standard GigaAM `to_onnx` export. See the [original documentation](https://github.com/salute-developers/GigaAM) for the full list of models.
+The wrapper saves ONNX models, vocabularies and `config.json`. For v4 and Multilingual v2, both raw and E2E heads are exported using Dynamo with opset 20. Other models use the standard GigaAM `to_onnx` export. See the [original documentation](https://github.com/salute-developers/GigaAM) for the full list of models.
 
 ## OpenAI Whisper (with `onnxruntime` export)
 

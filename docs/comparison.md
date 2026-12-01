@@ -39,6 +39,10 @@ Tests of Russian ASR models were performed on a *test* subset of the [Russian Li
 | GigaAM v4 E2E CTC             | onnx-asr               | 1.06%    | 5.12%    | 57.5         | 1033.9         |
 | GigaAM v4 E2E RNN-T           | default                | 1.09%    | 4.67%    | 43.9         | 196.3          |
 | GigaAM v4 E2E RNN-T           | onnx-asr               | 1.09%    | 4.67%    | 39.3         | 158.0          |
+| GigaAM Multilingual v2 RNN-T  | default                | 0.94%    | 3.58%    | 15.9         | 132.6          |
+| GigaAM Multilingual v2 RNN-T  | onnx-asr               | 0.94%    | 3.58%    | 22.8         | 131.4          |
+| GigaAM Multilingual v2 E2E RNN-T | default                | 1.01%    | 4.23%    | 15.6         | 132.0          |
+| GigaAM Multilingual v2 E2E RNN-T | onnx-asr               | 1.01%    | 4.23%    | 22.4         | 130.8          |
 | Nemo FastConformer CTC        | default                | 3.11%    | 13.06%   | 92.6         | 329.8          |
 | Nemo FastConformer CTC        | onnx-asr               | 3.13%    | 13.10%   | 96.1         | 1270.0         |
 | Nemo FastConformer RNN-T      | default                | 2.62%    | 11.60%   | 66.4         | 181.2          |

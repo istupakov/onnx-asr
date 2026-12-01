@@ -30,6 +30,8 @@ API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter
 * `gigaam-v4-e2e-rnnt` for GigaChat GigaAM v4 E2E RNN-T ([origin](https://github.com/salute-developers/GigaAM), [onnx](https://huggingface.co/istupakov/gigaam-v4-onnx))
 * `gigaam-multilingual-ctc` for GigaChat GigaAM Multilingual CTC ([origin](https://github.com/salute-developers/GigaAM), [onnx](https://huggingface.co/istupakov/gigaam-multilingual-ctc-onnx))
 * `gigaam-multilingual-large-ctc` for GigaChat GigaAM Multilingual Large CTC ([origin](https://github.com/salute-developers/GigaAM), [onnx](https://huggingface.co/istupakov/gigaam-multilingual-large-ctc-onnx))
+* `gigaam-multilingual-v2-rnnt` for GigaChat GigaAM Multilingual v2 RNN-T ([origin](https://github.com/salute-developers/GigaAM), [onnx](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx))
+* `gigaam-multilingual-v2-e2e-rnnt` for GigaChat GigaAM Multilingual v2 E2E RNN-T ([origin](https://github.com/salute-developers/GigaAM), [onnx](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx))
 * `nemo-fastconformer-ru-ctc` for Nvidia FastConformer-Hybrid Large (ru) with CTC decoder ([origin](https://huggingface.co/nvidia/stt_ru_fastconformer_hybrid_large_pc), [onnx](https://huggingface.co/istupakov/stt_ru_fastconformer_hybrid_large_pc_onnx))
 * `nemo-fastconformer-ru-rnnt` for Nvidia FastConformer-Hybrid Large (ru) with RNN-T decoder ([origin](https://huggingface.co/nvidia/stt_ru_fastconformer_hybrid_large_pc), [onnx](https://huggingface.co/istupakov/stt_ru_fastconformer_hybrid_large_pc_onnx))
 * `nemo-parakeet-ctc-0.6b` for Nvidia Parakeet CTC 0.6B (en) ([origin](https://huggingface.co/nvidia/parakeet-ctc-0.6b), [onnx](https://huggingface.co/istupakov/parakeet-ctc-0.6b-onnx))
@@ -72,6 +74,37 @@ print(model.recognize(["test1.wav", "test2.wav", "test3.wav", "test4.wav"]))
 ```
 
 API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize]
+
+## Language selection
+
+Pass `language` to `recognize` for Whisper, Canary and GigaAM Multilingual v2. Use a language code such as `"ru"` or `"en"`. The same setting applies to all recordings in a batch; supported languages depend on the model.
+
+**Whisper** detects the language when `language` is omitted. To specify it explicitly:
+
+```py
+import onnx_asr
+
+model = onnx_asr.load_model("whisper-base")
+print(model.recognize("test.wav", language="en"))
+```
+
+**Canary** uses English by default. Set `language` for transcription, or also set `target_language` for translation:
+
+```py
+model = onnx_asr.load_model("nemo-canary-1b-v2")
+print(model.recognize("test.wav", language="fr"))
+print(model.recognize("test.wav", language="fr", target_language="en"))
+```
+
+**GigaAM Multilingual v2** uses `"auto"` by default. Both raw and E2E models accept individual languages or combinations separated by a hyphen:
+
+```py
+model = onnx_asr.load_model("gigaam-multilingual-v2-e2e-rnnt")
+print(model.recognize("test.wav", language="ru"))
+print(model.recognize("test.wav", language="ru-en"))
+```
+
+API reference: [recognize][onnx_asr.adapters.AsrAdapter.recognize]
 
 ## Quantized models
 
