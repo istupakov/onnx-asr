@@ -57,7 +57,7 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
         return {"model": f"model{suffix}.onnx"} | _NemoConformer._get_model_files(quantization)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         (logprobs,) = self._model.run(
             ["logprobs"], {"audio_signal": features} | ({"length": features_lens} if self._model_has_length else {})
@@ -97,7 +97,7 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
         return self.config.get("max_tokens_per_step", 10)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         encoder_out, encoder_out_lens = self._encoder.run(
             ["outputs", "encoded_lengths"], {"audio_signal": features, "length": features_lens}
@@ -194,7 +194,7 @@ class NemoConformerAED(_NemoConformer):
         return self.config.get("max_sequence_length", 1024)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         encoder_embeddings, encoder_mask = self._encoder.run(
             ["encoder_embeddings", "encoder_mask"], {"audio_signal": features, "length": features_lens}

@@ -71,7 +71,7 @@ class TOneCtc(_AsrWithCtcDecoding):
         return logprobs, new_state
 
     def _encode(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         waveforms = np.pad(
             waveforms, ((0, 0), (self._chunk_size, self._chunk_size + (-waveforms.shape[1]) % self._chunk_size))

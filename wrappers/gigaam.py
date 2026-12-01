@@ -47,25 +47,26 @@ class GigaamASR:
         encoded, lengths = self.model.forward(
             torch.from_numpy(waveforms).to(self.device),
             torch.from_numpy(waveforms_len).to(self.device),
+            language=kwargs.get("language"),
         )
         results = self.decodings[head].decode(self.heads[head], encoded, lengths)
         return (TimestampedResult(result if isinstance(result, str) else result[0]) for result in results)
 
     @torch.no_grad()
     def export(self, path: str | Path) -> None:
-        """Export model and vocabularies; v4 uses Dynamo with opset 20."""
+        """Export models and vocabularies; v4 and Multilingual-v2 use Dynamo with opset 20."""
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
         model = self.model
         cfg = model.cfg
         v4_ctc = cfg.model_name == "v4_ctc"
-        v4_rnnt = cfg.model_name == "v4_rnnt"
-        if v4_ctc or v4_rnnt:
+        dual_rnnt = cfg.model_name in ("v4_rnnt", "multilingual_v2_rnnt")
+        if v4_ctc or dual_rnnt:
             self.model.cpu().float().eval()
             self.device = "cpu"
         if v4_ctc:
             _GigaamDualCtc(model).export(path / f"{cfg.model_name}.onnx")
-        elif v4_rnnt:
+        elif dual_rnnt:
             _GigaamRnntEncoder(model).export(path / f"{cfg.model_name}_encoder.onnx")
             # Preserve the state I/O expected by the existing RNNT adapter.
             names = {"hi": "h.1", "ci": "c.1", "ho": "h", "co": "c"}
@@ -98,6 +99,13 @@ class GigaamASR:
         decoding = next(iter(self.decodings.values()))
         if hasattr(decoding, "max_symbols"):
             config["max_tokens_per_step"] = decoding.max_symbols
+        language_embedding = getattr(model, "language_embedding", None)
+        if language_embedding is not None:
+            config.update(
+                version="v4",
+                language_slots=language_embedding.slots | {"kz": language_embedding.slots["kk"]},
+                default_language=model.default_language or language_embedding.default,
+            )
         with (path / "config.json").open("w") as f:
             json.dump(config, f, indent=4)
 
@@ -115,21 +123,38 @@ class _GigaamRnntEncoder(torch.nn.Module):
     def __init__(self, model: Any):
         super().__init__()
         self.encoder = model.encoder
+        self.language_embedding = getattr(model, "language_embedding", None)
+        self.language_fusion = getattr(model, "language_fusion", None)
 
-    def forward(self, audio_signal: torch.Tensor, length: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        encoded, lengths = self.encoder(audio_signal, length)
+    def forward(
+        self, audio_signal: torch.Tensor, length: torch.Tensor, language_vector: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.language_embedding is None:
+            encoded, lengths = self.encoder(audio_signal, length)
+        else:
+            embedding = self.language_embedding.forward_for_export(language_vector)
+            encoded, lengths = self.encoder(audio_signal, length, lang_embedding=embedding)
+            if self.language_fusion is not None:
+                encoded = self.language_fusion(encoded, embedding)
         return encoded, lengths.to(torch.int32)
 
     @torch.no_grad()
     def export(self, filename: str | Path) -> None:
         batch = torch.export.Dim("batch", min=1)
+        inputs = (torch.randn(2, self.encoder.feat_in, 96), torch.tensor([96, 80], dtype=torch.int64))
+        names = ["audio_signal", "length"]
+        shapes = {"audio_signal": {0: batch, 2: torch.export.Dim.AUTO}, "length": {0: batch}}
+        if self.language_embedding is not None:
+            inputs = (*inputs, torch.eye(self.language_embedding.weight.shape[0])[:2])
+            names.append("language_vector")
+            shapes["language_vector"] = {0: batch}
         torch.onnx.export(
             self.eval(),
-            (torch.randn(2, self.encoder.feat_in, 96), torch.tensor([96, 80], dtype=torch.int64)),
+            inputs,
             filename,
-            input_names=["audio_signal", "length"],
+            input_names=names,
             output_names=["encoded", "encoded_len"],
-            dynamic_shapes={"audio_signal": {0: batch, 2: torch.export.Dim.AUTO}, "length": {0: batch}},
+            dynamic_shapes=shapes,
             opset_version=20,
             dynamo=True,
             external_data=False,

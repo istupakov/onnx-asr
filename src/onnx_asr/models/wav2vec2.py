@@ -38,7 +38,7 @@ class Wav2Vec2Ctc(_AsrWithCtcDecoding):
         return int(self.config.get("subsampling_factor", 320))
 
     def _encode(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         (logprobs,) = self._model.run(
             ["logprobs"],
