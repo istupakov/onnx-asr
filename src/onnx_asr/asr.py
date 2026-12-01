@@ -40,6 +40,8 @@ class AsrConfig(TypedDict, total=False):
     subsampling_factor: int
     max_tokens_per_step: int
     max_sequence_length: int
+    language_slots: dict[str, int]
+    default_language: str
 
 
 class Preprocessor(Protocol):
@@ -132,7 +134,7 @@ class _AsrWithDecoding(BaseAsr):
 
     @abstractmethod
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]: ...
 
     @abstractmethod
@@ -164,7 +166,7 @@ class _AsrWithDecoding(BaseAsr):
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
-        encoder_out, encoder_out_lens = self._encode(*self._preprocessor(waveforms, waveforms_len))
+        encoder_out, encoder_out_lens = self._encode(*self._preprocessor(waveforms, waveforms_len), **kwargs)
         return map(self._decode_tokens, *zip(*self._decoding(encoder_out, encoder_out_lens, **kwargs), strict=False))
 
 

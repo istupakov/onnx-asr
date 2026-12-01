@@ -11,6 +11,8 @@ from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter
 from onnx_asr.asr import Asr, Preprocessor
 from onnx_asr.models.gigaam import (
     GigaamMultilingualCtc,
+    GigaamMultilingualV2E2eRnnt,
+    GigaamMultilingualV2Rnnt,
     GigaamV2Ctc,
     GigaamV2Rnnt,
     GigaamV3E2eCtc,
@@ -57,6 +59,8 @@ AsrNames = Literal[
     "gigaam-v4-e2e-rnnt",
     "gigaam-multilingual-ctc",
     "gigaam-multilingual-large-ctc",
+    "gigaam-multilingual-v2-rnnt",
+    "gigaam-multilingual-v2-e2e-rnnt",
     "nemo-fastconformer-ru-ctc",
     "nemo-fastconformer-ru-rnnt",
     "nemo-parakeet-ctc-0.6b",
@@ -127,6 +131,8 @@ def create_asr_resolver(
         "gigaam-v4-e2e-rnnt": GigaamV4E2eRnnt,
         "gigaam-multilingual-ctc": GigaamMultilingualCtc,
         "gigaam-multilingual-large-ctc": GigaamMultilingualCtc,
+        "gigaam-multilingual-v2-rnnt": GigaamMultilingualV2Rnnt,
+        "gigaam-multilingual-v2-e2e-rnnt": GigaamMultilingualV2E2eRnnt,
         "nemo-fastconformer-ru-ctc": NemoConformerCtc,
         "nemo-fastconformer-ru-rnnt": NemoConformerRnnt,
         "nemo-parakeet-ctc-0.6b": NemoConformerCtc,
@@ -374,6 +380,7 @@ def load_model(
                 GigaAM v4 (`gigaam-v4-ctc` | `gigaam-v4-e2e-ctc` |
                            `gigaam-v4-rnnt` | `gigaam-v4-e2e-rnnt`)
                 GigaAM Multilingual (`gigaam-multilingual-ctc` | `gigaam-multilingual-large-ctc`)
+                GigaAM Multilingual v2 (`gigaam-multilingual-v2-rnnt` | `gigaam-multilingual-v2-e2e-rnnt`)
                 Kaldi Transducer (`kaldi-rnnt`)
                 NeMo Conformer (`nemo-conformer-ctc` | `nemo-conformer-rnnt` | `nemo-conformer-tdt` |
                                 `nemo-conformer-aed`)

@@ -51,7 +51,7 @@ class GigaamV2Ctc(_AsrWithCtcDecoding, _GigaamV2):
         return "features:{batch}x64x{len},feature_lengths:{batch}".format(len=waveform_len_ms // 10, **kwargs)
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         (log_probs,) = self._model.run(["log_probs"], {"features": features, "feature_lengths": features_lens})
         assert is_float32_array(log_probs)
@@ -69,7 +69,7 @@ class GigaamV4Ctc(GigaamV2Ctc):
         return {"model": f"v4_ctc{suffix}.onnx", "vocab": "v4_ctc_vocab.txt"}
 
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         log_probs, lengths = self._model.run(
             [f"{self._head}_log_probs", "encoded_lengths"],
@@ -117,11 +117,16 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
     def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
         return "audio_signal:{batch}x64x{len},length:{batch}".format(len=waveform_len_ms // 10, **kwargs)
 
+    def _encoder_inputs(
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
+    ) -> dict[str, npt.NDArray[np.float32] | npt.NDArray[np.int64]]:
+        return {"audio_signal": features, "length": features_lens}
+
     def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         encoder_out, encoder_out_lens = self._encoder.run(
-            ["encoded", "encoded_len"], {"audio_signal": features, "length": features_lens}
+            ["encoded", "encoded_len"], self._encoder_inputs(features, features_lens, **kwargs)
         )
         assert is_float32_array(encoder_out)
         assert is_int32_array(encoder_out_lens)
@@ -220,3 +225,62 @@ class GigaamMultilingualCtc(GigaamV2Ctc):
     def _get_model_files(quantization: str | None = None) -> dict[str, str]:
         suffix = "?" + quantization if quantization else ""
         return {"model": f"multilingual*_ctc{suffix}.onnx", "vocab": "multilingual_vocab.txt"}
+
+
+class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
+    """GigaAM Multilingual v2 RNN-T with the raw head."""
+
+    LANGUAGE_VECTOR_SIZE = 32
+
+    def __init__(  # noqa: D107
+        self,
+        model_files: dict[str, Path],
+        preprocessor_factory: Callable[[str], Preprocessor],
+        onnx_options: OnnxSessionOptions,
+    ):
+        super().__init__(model_files, preprocessor_factory, onnx_options)
+        assert "language_slots" in self.config
+        vectors = np.eye(self.LANGUAGE_VECTOR_SIZE, dtype=np.float32)
+        self._language_vectors = {code: vectors[slot] for code, slot in self.config["language_slots"].items()}
+        self._default_language = self.config.get("default_language", "auto")
+
+    @staticmethod
+    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
+        suffix = "?" + quantization if quantization else ""
+        return {
+            "encoder": f"multilingual_v2_rnnt_encoder{suffix}.onnx",
+            "decoder": f"multilingual_v2_rnnt_decoder{suffix}.onnx",
+            "joint": f"multilingual_v2_rnnt_joint{suffix}.onnx",
+            "vocab": "multilingual_v2_rnnt_vocab.txt",
+        }
+
+    def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
+        return super()._encoder_shapes(waveform_len_ms, **kwargs) + ",language_vector:{batch}x{size}".format(
+            size=self.LANGUAGE_VECTOR_SIZE, **kwargs
+        )
+
+    def _encoder_inputs(
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
+    ) -> dict[str, npt.NDArray[np.float32] | npt.NDArray[np.int64]]:
+        language = kwargs.get("language")
+        if language is None:
+            language = self._default_language
+        assert isinstance(language, str)
+        codes = {code.strip().lower() for code in language.split("-")}
+        vector = np.mean([self._language_vectors[code] for code in codes], axis=0, keepdims=True)
+        inputs = super()._encoder_inputs(features, features_lens, **kwargs)
+        inputs["language_vector"] = np.repeat(vector, features.shape[0], axis=0)
+        return inputs
+
+
+class GigaamMultilingualV2E2eRnnt(GigaamMultilingualV2Rnnt):
+    """GigaAM Multilingual v2 RNN-T with the e2e head."""
+
+    @staticmethod
+    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
+        suffix = "?" + quantization if quantization else ""
+        return GigaamMultilingualV2Rnnt._get_model_files(quantization) | {
+            "decoder": f"multilingual_v2_rnnt_e2e_decoder{suffix}.onnx",
+            "joint": f"multilingual_v2_rnnt_e2e_joint{suffix}.onnx",
+            "vocab": "multilingual_v2_rnnt_e2e_vocab.txt",
+        }
