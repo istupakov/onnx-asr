@@ -74,11 +74,9 @@ dev = [
     { include-group = "test" },
 ]
 docs = [
-    "click>=8.5.0",
-    "markdown-callouts>=0.4.0",
-    "mkdocs-material[imaging]>=9.7.7",
-    "mkdocstrings[python]>=1.0.8",
+    "mkdocstrings-python>=2.0.11",
     "ruff>=0.17.1",
+    "zensical>=0.1.4",
 ]
 jupyter = ["ipykernel>=7.4.0", "ipywidgets>=8.1.9", "nbstripout>=0.9.1"]
 test = ["pytest>=9.1.1", "pytest-cov>=7.1.0", "soundfile>=0.14.0"]
