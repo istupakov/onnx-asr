@@ -4,6 +4,7 @@ import numpy as np
 from onnxscript import FLOAT, INT64, graph, script
 from onnxscript import opset17 as op
 
+from preprocessors import onnx_asr_opset
 from preprocessors.fbanks import melscale_fbanks
 from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
 
@@ -35,7 +36,7 @@ stft_conv_weights_kaldi = stft_conv_weights(
 )
 
 
-@script()
+@script(onnx_asr_opset)
 def symmetric_pad(waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]):
     pad_left = op.Constant(value=win_length // 2 - hop_length // 2)
     pad_right = op.Constant(value=win_length // 2)
@@ -49,7 +50,7 @@ def symmetric_pad(waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["ba
     return op.ScatterElements(waveforms, indices_to, op.GatherElements(waveforms, indices_from, axis=1), axis=1)
 
 
-@script()
+@script(onnx_asr_opset)
 def sliding_window(waveform: FLOAT["batch_size", "N"]):
     samples = op.Squeeze(op.Shape(waveform, start=1, end=2))
     new_len = samples - (samples - win_length) % hop_length
@@ -77,7 +78,7 @@ def sliding_window(waveform: FLOAT["batch_size", "N"]):
     return op.Cast(frames, to=FLOAT.dtype)
 
 
-@script()
+@script(onnx_asr_opset)
 def calc_features(
     spectrogram: FLOAT["batch_size", "T", n_fft // 2 + 1],
     waveforms_lens: INT64["batch_size"],
@@ -98,7 +99,7 @@ def calc_features(
     return op.Where(mask, log_mel_spectrogram, 0.0), features_lens
 
 
-@script()
+@script(onnx_asr_opset)
 def preprocessor(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -126,7 +127,7 @@ def preprocessor(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Kaldi models")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Kaldi models")
 def KaldiPreprocessor(
     waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
 ) -> tuple[FLOAT["batch_size", "T", num_mel_bins], INT64["batch_size"]]:
@@ -136,7 +137,7 @@ def KaldiPreprocessor(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Kaldi models")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Kaldi models")
 def KaldiPreprocessorFast(
     waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
 ) -> tuple[FLOAT["batch_size", "T", num_mel_bins], INT64["batch_size"]]:
@@ -164,7 +165,7 @@ def KaldiPreprocessorFast(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Kaldi models (Conv-based STFT)")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Kaldi models (Conv-based STFT)")
 def KaldiPreprocessorFastConv(
     waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
 ) -> tuple[FLOAT["batch_size", "T", num_mel_bins], INT64["batch_size"]]:
@@ -187,7 +188,7 @@ def KaldiPreprocessorFastConv(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Wespeaker models")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Wespeaker models")
 def WespeakerPreprocessor(
     waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
 ) -> tuple[FLOAT["batch_size", "T", num_mel_bins], INT64["batch_size"]]:

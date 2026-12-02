@@ -13,6 +13,8 @@ import numpy.typing as npt
 from onnxscript import FLOAT, script
 from onnxscript import opset17 as op
 
+from preprocessors import onnx_asr_opset
+
 hop_length = 160
 
 
@@ -36,7 +38,7 @@ def stft_conv_weights(window: npt.NDArray[np.float32]) -> npt.NDArray[np.float32
     return basis[:, np.newaxis, :].astype(np.float32)
 
 
-@script()
+@script(onnx_asr_opset)
 def conv_power_spectrogram(waveforms: FLOAT["batch_size", "N"], conv_weights: FLOAT["channels", 1, "n_fft"]):
     """Power spectrogram [batch_size, frames, n_bins] via a Conv-based STFT.
 

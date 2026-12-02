@@ -4,6 +4,7 @@ import numpy as np
 from onnxscript import FLOAT, INT64, script
 from onnxscript import opset17 as op
 
+from preprocessors import onnx_asr_opset
 from preprocessors.fbanks import melscale_fbanks
 from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
 
@@ -26,7 +27,7 @@ melscale_fbanks128 = melscale_fbanks(n_fft // 2 + 1, 0, sample_rate // 2, 128, s
 stft_conv_weights_whisper = stft_conv_weights(np.hanning(win_length + 1)[:-1].astype(np.float32))
 
 
-@script()
+@script(onnx_asr_opset)
 def whisper_preprocessor(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -55,7 +56,7 @@ def whisper_preprocessor(
     )
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Whisper models", default_opset=op)
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Whisper models", default_opset=op)
 def WhisperPreprocessor80(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -68,7 +69,7 @@ def WhisperPreprocessor80(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Whisper models", default_opset=op)
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Whisper models", default_opset=op)
 def WhisperPreprocessor128(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -81,7 +82,7 @@ def WhisperPreprocessor128(
     return features, features_lens
 
 
-@script()
+@script(onnx_asr_opset)
 def whisper_preprocessor_conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -109,7 +110,11 @@ def whisper_preprocessor_conv(
     )
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Whisper models (Conv-based STFT)", default_opset=op)
+@script(
+    onnx_asr_opset,
+    doc_string="LogMelSpectrogram feature extractor for Whisper models (Conv-based STFT)",
+    default_opset=op,
+)
 def WhisperPreprocessor80Conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -123,7 +128,11 @@ def WhisperPreprocessor80Conv(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Whisper models (Conv-based STFT)", default_opset=op)
+@script(
+    onnx_asr_opset,
+    doc_string="LogMelSpectrogram feature extractor for Whisper models (Conv-based STFT)",
+    default_opset=op,
+)
 def WhisperPreprocessor128Conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
