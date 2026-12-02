@@ -290,7 +290,7 @@ the model directory.
 
 * All models from [supported model names](#supported-model-names)
 * `kaldi-rnnt` or `vosk` for Kaldi Icefall Zipformer with stateless RNN-T decoder
-* `nemo-conformer-ctc` for NeMo Conformer/FastConformer/Parakeet with CTC decoder
+* `nemo-conformer-ctc` for NeMo QuartzNet/Jasper/Conformer/FastConformer/Parakeet with CTC decoder
 * `nemo-conformer-rnnt` for NeMo Conformer/FastConformer/Parakeet with RNN-T decoder
 * `nemo-conformer-tdt` for NeMo Conformer/FastConformer/Parakeet with TDT decoder
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
