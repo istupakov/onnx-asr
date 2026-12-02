@@ -50,22 +50,22 @@
             "detail": "Lint and build dist"
         },
         {
-            "label": "uv: mkdocs build",
+            "label": "uv: zensical build",
             "type": "shell",
-            "command": "uv run --only-group docs mkdocs build --clean --strict",
+            "command": "uv run --only-group docs zensical build --clean --strict",
             "problemMatcher": [],
             "group": {
                 "kind": "build",
                 "isDefault": "**/*.md"
             },
-            "detail": "Build docs with mkdocs"
+            "detail": "Build docs with Zensical"
         },
         {
-            "label": "uv: mkdocs serve",
+            "label": "uv: zensical serve",
             "type": "shell",
-            "command": "uv run --only-group docs mkdocs serve",
+            "command": "uv run --only-group docs zensical serve",
             "problemMatcher": [],
-            "detail": "Serve docs with mkdocs"
+            "detail": "Serve docs with Zensical"
         },
         {
             "label": "uv: pytest CPU",

@@ -64,7 +64,7 @@ jobs:
           report_type: test_results
 
       - name: Build docs site
-        run: mkdocs build --strict
+        run: zensical build --strict
       - name: Build package dist
         run: |
           uv export --locked --only-group build --no-emit-project --format requirements.txt -o build-constraints.txt

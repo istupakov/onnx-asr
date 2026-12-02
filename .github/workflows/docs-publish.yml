@@ -37,7 +37,7 @@ jobs:
               gh api /markdown -F text=@- -f mode=gfm -f context=istupakov/onnx-asr >> docs/release-notes.md
           done
       - name: Build docs site
-        run: uv run --frozen --only-group docs mkdocs build --strict
+        run: uv run --frozen --only-group docs zensical build --strict
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:

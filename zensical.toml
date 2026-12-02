@@ -1,0 +1,133 @@
+[project]
+site_name = "onnx-asr"
+site_url = "https://istupakov.github.io/onnx-asr"
+site_description = "onnx-asr - a lightweight Python package for Automatic Speech Recognition using ONNX models"
+site_author = "Ilya Stupakov"
+copyright = "Copyright &copy; 2026 Ilya Stupakov"
+repo_name = "istupakov/onnx-asr"
+repo_url = "https://github.com/istupakov/onnx-asr/"
+
+watch = ["README.md"]
+
+nav = [
+  { "Introduction" = "index.md" },
+  { "Docs" = [
+    { "Installation" = "installation.md" },
+    { "Usage" = "usage.md" },
+    { "Community Models" = "community-models.md" },
+    { "Benchmarks" = "benchmarks.md" },
+    { "Troubleshooting" = "troubleshooting.md" },
+    { "Comparison" = "comparison.md" },
+    { "Conversion" = "conversion.md" },
+    { "License" = "license.md" },
+  ] },
+  { "Demo" = "demo.md" },
+  { "Reference" = "reference.md" },
+  { "Release Notes" = "release-notes.md" },
+]
+
+extra_javascript = [
+  { path = "javascripts/gradio-fix.js", type = "module" },
+  { path = "https://gradio.s3-us-west-2.amazonaws.com/6.33.0/gradio.js", type = "module" },
+  "https://unpkg.com/katex@0.19.1/dist/katex.min.js",
+  "https://unpkg.com/katex@0.19.1/dist/contrib/auto-render.min.js",
+  "javascripts/katex.js",
+]
+extra_css = ["https://unpkg.com/katex@0.19.1/dist/katex.min.css"]
+
+[project.theme]
+logo = "assets/icon.svg"
+favicon = "assets/favicon.svg"
+features = [
+  "content.code.copy",
+  "content.footnote.tooltips",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.instant.progress",
+  "navigation.path",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "toc.follow",
+  "toc.integrate",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "material/brightness-auto"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "material/brightness-7"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "material/brightness-4"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/istupakov"
+
+[[project.extra.social]]
+icon = "simple/huggingface"
+link = "https://huggingface.co/istupakov"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+footnotes = {}
+pymdownx.quotes.callouts = true
+pymdownx.details = {}
+pymdownx.snippets = {}
+pymdownx.superfences = {}
+pymdownx.arithmatex.generic = true
+toc.permalink = true
+toc.slugify.object = "pymdownx.slugs.slugify"
+toc.slugify.kwds.case = "lower"
+
+[project.plugins.social]
+
+[project.plugins.llmstxt]
+full_output = "llms-full.txt"
+
+[project.plugins.llmstxt.sections]
+"Getting started" = ["index.md", "installation.md", "usage.md"]
+"Models and performance" = ["community-models.md", "benchmarks.md", "comparison.md"]
+"Guides" = ["troubleshooting.md", "conversion.md"]
+"API reference" = ["reference.md"]
+"License" = ["license.md"]
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+inventories = [
+  "https://docs.python.org/3/objects.inv",
+  "https://numpy.org/doc/stable/objects.inv",
+  "https://onnxruntime.ai/docs/api/python/objects.inv",
+]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+relative_crossrefs = true
+scoped_crossrefs = true
+signature_crossrefs = true
+unwrap_annotated = true
+inherited_members = true
+summary = true
+parameter_headings = true
+type_parameter_headings = true
+show_root_heading = true
+show_root_full_path = false
+show_symbol_type_heading = true
+show_symbol_type_toc = true
+line_length = 88
+separate_signature = true
+show_signature_annotations = true
+show_signature_type_parameters = true
+backlinks = "tree"
+merge_init_into_class = true
+extensions = ["unpack_typeddict"]
