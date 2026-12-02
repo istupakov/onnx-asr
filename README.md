@@ -35,7 +35,7 @@ Key features of **onnx-asr** include:
 * Provides a simple command-line interface ([CLI](https://istupakov.github.io/onnx-asr/usage/#cli))
 
 > [!NOTE]
-> Supports **Parakeet v2 (En) / v3 (Multilingual)**, **Canary v1/v2 (Multilingual)**, **GigaAM v2/v3/v4 (Ru)**, and **GigaAM Multilingual v1/v2** models!
+> Supports **Parakeet [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) (En) / [v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (Multilingual)**, **Canary [v1](https://huggingface.co/istupakov/canary-1b-flash-onnx)/[v2](https://huggingface.co/istupakov/canary-1b-v2-onnx) (Multilingual)**, **GigaAM [v2](https://huggingface.co/istupakov/gigaam-v2-onnx)/[v3](https://huggingface.co/istupakov/gigaam-v3-onnx)/[v4](https://huggingface.co/istupakov/gigaam-v4-onnx) (Ru)**, and **GigaAM Multilingual [v1](https://huggingface.co/istupakov/gigaam-multilingual-ctc-onnx)/[v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)** models!
 
 > [!TIP]
 > Try the onnx-asr demo on Hugging Face Spaces:
@@ -45,12 +45,12 @@ Key features of **onnx-asr** include:
 
 ## Quick Start
 
-Install onnx-asr:
+Install onnx-asr for CPU inference with Hugging Face model downloads:
 ```sh
-pip install onnx-asr[cpu,hub]
+pip install "onnx-asr[cpu,hub]"
 ```
 
-Load a model and recognize a WAV file:
+Load a model and recognize a PCM WAV file:
 ```py
 import onnx_asr
 
@@ -63,7 +63,7 @@ print(result)
 ```
 
 > [!WARNING]
-> The maximum audio length for most models is 20–30 seconds. For longer audio, use [VAD](https://istupakov.github.io/onnx-asr/usage/#vad-voice-activity-detection).
+> Most models comfortably handle 20–30-second audio segments; longer inputs depend on the model and available memory. For long recordings, use [VAD](https://istupakov.github.io/onnx-asr/usage/#vad-voice-activity-detection). See [audio length guidelines](https://istupakov.github.io/onnx-asr/troubleshooting/#common-issues) for details.
 
 For more examples, see the [Usage Guide](https://istupakov.github.io/onnx-asr/usage/).
 
@@ -73,21 +73,18 @@ See the [Installation Guide](https://istupakov.github.io/onnx-asr/installation/)
 
 The package supports the following modern ASR model architectures. See [supported model names](https://istupakov.github.io/onnx-asr/usage/#supported-model-names) for a complete list and the [model comparison](https://istupakov.github.io/onnx-asr/comparison/) for comparisons with the original implementations.
 
-* NVIDIA NeMo Conformer/FastConformer/Parakeet/Canary (with CTC, RNN-T, TDT, and Transformer decoders)
+* NVIDIA NeMo QuartzNet/Jasper/Conformer/FastConformer/Parakeet/Canary (with CTC, RNN-T, TDT, and Transformer decoders)
 * GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2 (with CTC and RNN-T decoders, including E2E versions)
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
-* HuggingFace Wav2Vec2 (with a CTC decoder)
+* Hugging Face Wav2Vec2 / XLS-R (with a CTC decoder)
 * OpenAI Whisper
 
-When these models are saved in ONNX format, typically only the encoder and decoder are included. Running them requires the corresponding preprocessing and decoding implementations. This package provides both for all supported models:
-
-* Log-mel spectrogram preprocessors
-* Greedy search decoding
+The package provides model-specific audio preprocessing and greedy decoding alongside ONNX inference.
 
 ## Community Models
 
-The Hugging Face community publishes additional onnx-asr-compatible language fine-tunes and optimized exports. See the [curated community models](https://istupakov.github.io/onnx-asr/community-models/) or [browse all models tagged `onnx-asr`](https://huggingface.co/models?other=onnx-asr&sort=trending). Community models are maintained by their publishers and may not be tested by this project.
+The Hugging Face community publishes additional onnx-asr-compatible language fine-tunes, model families, and optimized exports, including integrations from model authors. See the [curated community models](https://istupakov.github.io/onnx-asr/community-models/) or [browse all models tagged `onnx-asr`](https://huggingface.co/models?other=onnx-asr&sort=trending). Community models are maintained by their publishers and may not be tested by this project.
 
 ## Benchmarks
 
@@ -111,3 +108,5 @@ For more help, check the [GitHub Issues](https://github.com/istupakov/onnx-asr/i
 ## License
 
 [MIT License](https://github.com/istupakov/onnx-asr/blob/main/LICENSE)
+
+Model weights are subject to their respective licenses.

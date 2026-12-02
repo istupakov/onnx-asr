@@ -6,13 +6,13 @@ The package can be installed from [PyPI](https://pypi.org/project/onnx-asr/).
 
 ```sh
 # CPU only / CoreML for Apple Silicon (simplest install, minimal native deps)
-pip install onnx-asr[cpu,hub]
+pip install "onnx-asr[cpu,hub]"
 
 # With NVIDIA GPU support (requires installed CUDA/cuDNN/TensorRT)
-pip install onnx-asr[gpu,hub]
+pip install "onnx-asr[gpu,hub]"
 
 # Using uv
-uv pip install onnx-asr[cpu,hub]
+uv pip install "onnx-asr[cpu,hub]"
 ```
 
 ## Requirements
@@ -69,13 +69,13 @@ The supported platforms are primarily determined by available ONNX Runtime wheel
 1. With CPU `onnxruntime` and `huggingface-hub`:
 
     ```sh
-    pip install onnx-asr[cpu,hub]
+    pip install "onnx-asr[cpu,hub]"
     ```
 
 2. With `onnxruntime` for NVIDIA GPUs and `huggingface-hub`:
 
     ```sh
-    pip install onnx-asr[gpu,hub]
+    pip install "onnx-asr[gpu,hub]"
     ```
 
     > [!WARNING]
@@ -99,7 +99,7 @@ The supported platforms are primarily determined by available ONNX Runtime wheel
 3. With `onnxruntime` for [WinML](https://onnxruntime.ai/docs/get-started/with-windows.html) and `huggingface-hub`:
 
     ```sh 
-    pip install onnx-asr[hub] onnxruntime-windowsml
+    pip install "onnx-asr[hub]" onnxruntime-windowsml
     ```
 
 4. Without `onnxruntime` and `huggingface-hub` (if you already have some version of `onnxruntime` installed and prefer to download the models yourself):
@@ -110,8 +110,8 @@ The supported platforms are primarily determined by available ONNX Runtime wheel
 
 ## Install from source
 
-To install the latest version of `onnx-asr` from sources, use `pip` (or `uv pip`):
+To install the latest version of `onnx-asr` from source with CPU inference and Hugging Face model downloads, use `pip` (or `uv pip`):
 
 ```sh
-pip install git+https://github.com/istupakov/onnx-asr
+pip install "onnx-asr[cpu,hub] @ git+https://github.com/istupakov/onnx-asr"
 ```

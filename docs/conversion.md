@@ -1,15 +1,22 @@
 # Convert Model to ONNX
 
-Save the model according to the instructions below and add config.json:
+Save the model according to the instructions below and add `config.json` with settings matching the exported model:
 
 ```json
 {
-    "model_type": "nemo-conformer-rnnt", // See "Supported model types"
-    "features_size": 80, // Number of mel features: NeMo 64/80/128, Whisper 80/128
-    "subsampling_factor": 8, // Encoder subsampling: 2 for QuartzNet/Jasper, 4 for Conformer, 8 for FastConformer/Parakeet
-    "max_tokens_per_step": 10 // Max tokens per step for RNN-T decoder
+    "model_type": "nemo-conformer-tdt",
+    "features_size": 128,
+    "subsampling_factor": 8,
+    "max_tokens_per_step": 10
 }
 ```
+
+This example configures a Parakeet TDT 0.6B v3 export. Choose `model_type` from the
+[supported model types](usage.md#supported-model-types). Set `features_size` and
+`subsampling_factor` to match the exported encoder: supported NeMo preprocessors
+use 64, 80, or 128 mel features; common subsampling factors are 2, 4, and 8.
+`max_tokens_per_step` limits tokens emitted at one encoder position during greedy
+RNN-T/TDT decoding.
 
 Then you can upload the model into Hugging Face and use `load_model` to download it.
 
@@ -29,10 +36,7 @@ Download model and export to ONNX format:
 import nemo.collections.asr as nemo_asr
 from pathlib import Path
 
-model = nemo_asr.models.ASRModel.from_pretrained("nvidia/stt_ru_fastconformer_hybrid_large_pc")
-
-# To export Hybrid models with CTC decoder
-# model.set_export_config({"decoder_type": "ctc"})
+model = nemo_asr.models.ASRModel.from_pretrained("nvidia/parakeet-tdt-0.6b-v3")
 
 onnx_dir = Path("nemo-onnx")
 onnx_dir.mkdir(exist_ok=True)
@@ -42,6 +46,10 @@ with Path(onnx_dir, "vocab.txt").open("wt") as f:
     for i, token in enumerate([*model.tokenizer.vocab, "<blk>"]):
         f.write(f"{token} {i}\n")
 ```
+
+For hybrid models with a CTC branch, call
+`model.set_export_config({"decoder_type": "ctc"})` before `model.export(...)`
+to export that branch, and set `model_type` to `nemo-conformer-ctc` in `config.json`.
 
 ## GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2
 
