@@ -87,25 +87,25 @@ jobs:
             ubuntu-latest,
             windows-latest,
             macos-latest,
-            ubuntu-24.04-arm,
+            ubuntu-26.04-arm,
             windows-11-arm,
           ]
         include:
           - python-version: "3.11"
             numpy: numpy==1.23.5
             onnxruntime: onnxruntime==1.18.1
-            hf-hub: huggingface-hub==0.30.2
+            hf-hub: huggingface-hub==0.25.0
           - python-version: "3.12"
             numpy: numpy~=2.0.2
             onnxruntime: onnxruntime~=1.23.2
-            hf-hub: huggingface-hub~=1.0.1
+            hf-hub: huggingface-hub~=1.31.0
           - python-version: "3.13"
             numpy: numpy~=2.3.5
             onnxruntime: onnxruntime~=1.24.4
           - python-version: "3.14t"
             os: ubuntu-latest
           - python-version: "3.14t"
-            os: ubuntu-24.04-arm
+            os: ubuntu-26.04-arm
           - os: windows-11-arm
             numpy: numpy~=2.3.5
             onnxruntime: onnxruntime~=1.24.4

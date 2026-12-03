@@ -3544,10 +3544,10 @@ test-all = ">=3.13"
 
 [package.metadata]
 requires-dist = [
-    { name = "huggingface-hub", marker = "extra == 'hub'", specifier = ">=0.30.2" },
+    { name = "huggingface-hub", marker = "extra == 'hub'", specifier = ">=0.25.0" },
     { name = "numpy", specifier = ">=1.23.5" },
-    { name = "onnxruntime", marker = "extra == 'cpu'", specifier = ">=1.18.1,!=1.24.1,!=1.25.*,!=1.26.0" },
-    { name = "onnxruntime-gpu", marker = "extra == 'gpu'", specifier = ">=1.18.1,!=1.24.1,!=1.25.*,!=1.26.0" },
+    { name = "onnxruntime", marker = "extra == 'cpu'", specifier = ">=1.18.1" },
+    { name = "onnxruntime-gpu", marker = "extra == 'gpu'", specifier = ">=1.18.1" },
 ]
 provides-extras = ["cpu", "gpu", "hub"]
 
