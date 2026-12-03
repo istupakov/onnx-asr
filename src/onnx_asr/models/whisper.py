@@ -13,7 +13,7 @@ from onnxruntime import OrtValue
 
 from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
 from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, get_onnx_device
-from onnx_asr.utils import is_float32_array, is_int32_array
+from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array
 
 
 @typing.no_type_check
@@ -94,7 +94,10 @@ class _Whisper(BaseAsr):
 
         language = kwargs.get("language")
         if language:
-            input_tokens[:, 1] = self._tokens[f"<|{language}|>"]
+            code = str(language)
+            if (token := self._tokens.get(f"<|{code}|>")) is None:
+                raise LanguageNotSupportedError(code)
+            input_tokens[:, 1] = token
         else:
             input_tokens_detect_lang = np.repeat(self._detect_lang_input, len(waveforms), axis=0)
             input_tokens[:, 1] = self._decoding(input_encoding, input_tokens_detect_lang, 3)[:, 1]

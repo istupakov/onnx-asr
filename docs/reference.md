@@ -31,4 +31,6 @@
 
 ::: onnx_asr.utils.SampleRates
 
+::: onnx_asr.utils.LanguageNotSupportedError
+
 ::: onnx_asr.utils.AudioLoadingError

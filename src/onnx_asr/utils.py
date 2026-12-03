@@ -91,9 +91,13 @@ class InvalidModelTypeInConfigError(ModelLoadingError, ValueError):
 class LanguageNotSupportedError(ValueError):
     """Language not supported by model error."""
 
-    def __init__(self, language: str, languages: list[str]) -> None:
+    def __init__(self, language: str | list[str], languages: list[str] | None = None) -> None:
         """Create error."""
-        super().__init__(f"Language '{language}' not supported, expected one of {languages}.")
+        codes = [language] if isinstance(language, str) else language
+        message = f"Unsupported language code(s): {', '.join(repr(code) for code in codes)}."
+        if languages is not None:
+            message += f" Supported codes: {', '.join(languages)}."
+        super().__init__(message)
 
 
 class AudioLoadingError(ValueError):

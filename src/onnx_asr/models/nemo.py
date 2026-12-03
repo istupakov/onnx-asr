@@ -9,7 +9,7 @@ import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
 from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
-from onnx_asr.utils import is_float32_array, is_int64_array
+from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 
 class _NemoConformer(_AsrWithDecoding):
@@ -235,11 +235,17 @@ class NemoConformerAED(_NemoConformer):
 
         language = kwargs.get("language")
         if language:
-            batch_tokens[:, 4] = self._tokens[f"<|{language}|>"]
+            code = str(language)
+            if (token := self._tokens.get(f"<|{code}|>")) is None:
+                raise LanguageNotSupportedError(code)
+            batch_tokens[:, 4] = token
 
         target_language = kwargs.get("target_language") or language
         if target_language:
-            batch_tokens[:, 5] = self._tokens[f"<|{target_language}|>"]
+            code = str(target_language)
+            if (token := self._tokens.get(f"<|{code}|>")) is None:
+                raise LanguageNotSupportedError(code)
+            batch_tokens[:, 5] = token
 
         pnc = kwargs.get("pnc")
         if pnc is not None:

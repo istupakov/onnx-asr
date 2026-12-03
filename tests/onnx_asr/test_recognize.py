@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import numpy as np
 import onnxruntime
 import pytest
@@ -6,6 +8,9 @@ import onnx_asr
 import onnx_asr.utils
 from onnx_asr.adapters import TextResultsAsrAdapter
 from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.models.gigaam import GigaamMultilingualV2E2eRnnt, GigaamMultilingualV2Rnnt
+from onnx_asr.models.nemo import NemoConformerAED
+from onnx_asr.models.whisper import WhisperHf, WhisperOrt
 from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 
@@ -122,10 +127,44 @@ def test_preprocessor_options(
     assert all(isinstance(item, str) for item in result)
 
 
-def test_language_not_supported_error() -> None:
-    model = onnx_asr.load_model("gigaam-multilingual-v2-rnnt", quantization="int8")
-    rng = np.random.default_rng(0)
-    waveform = rng.random((1 * 16_000), dtype=np.float32)
+@pytest.mark.parametrize("model_type", [GigaamMultilingualV2Rnnt, GigaamMultilingualV2E2eRnnt])
+def test_gigaam_language_codes(model_type: type[GigaamMultilingualV2Rnnt]) -> None:
+    asr = model_type.__new__(model_type)
+    asr._language_vectors = {"ru": np.array([1, 0], dtype=np.float32), "en": np.array([0, 1], dtype=np.float32)}
+    asr._default_language = "ru"
+    features = np.zeros((2, 1, 1), dtype=np.float32)
+    lengths = np.ones(2, dtype=np.int64)
 
-    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError):
-        model.recognize(waveform, language="ru-xx")
+    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match=r"'xx', 'yy'.*Supported codes: en, ru"):
+        asr._encoder_inputs(features, lengths, language="ru-YY-xx")
+
+    combined = asr._encoder_inputs(features, lengths, language=" RU -en-ru")
+    np.testing.assert_array_equal(combined["language_vector"], [[0.5, 0.5], [0.5, 0.5]])
+    default = asr._encoder_inputs(features, lengths)
+    np.testing.assert_array_equal(default["language_vector"], [[1, 0], [1, 0]])
+
+
+@pytest.mark.parametrize("model_type", [WhisperOrt, WhisperHf])
+def test_whisper_language_not_supported(
+    model_type: type[WhisperOrt] | type[WhisperHf], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asr = model_type.__new__(model_type)
+    asr._tokens = {"<|en|>": 1}
+    asr._transcribe_input = np.zeros((1, 4), dtype=np.int64)
+    monkeypatch.setattr(asr, "_encode", Mock())
+
+    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match="'xx'"):
+        asr.recognize_batch(np.zeros((1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), language="xx")
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"language": "xx"}, {"language": "en", "target_language": "xx"}],
+)
+def test_canary_language_not_supported(options: dict[str, str]) -> None:
+    asr = NemoConformerAED.__new__(NemoConformerAED)
+    asr._tokens = {"<|en|>": 1}
+    asr._transcribe_input = np.zeros((1, 10), dtype=np.int64)
+
+    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match="'xx'"):
+        next(asr._decoding(np.zeros((1, 1, 1), dtype=np.float32), np.ones((1, 1), dtype=np.int64), **options))

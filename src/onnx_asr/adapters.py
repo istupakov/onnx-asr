@@ -125,6 +125,7 @@ class AsrAdapter(ABC, Generic[R]):
 
         Raises:
             utils.AudioLoadingError: Audio loading error (onnx-asr specific).
+            utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: File not found error.
             wave.Error: WAV file reading error.
             OSError: Other IO errors.

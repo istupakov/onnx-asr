@@ -104,6 +104,8 @@ print(model.recognize("test.wav", language="ru"))
 print(model.recognize("test.wav", language="ru-en"))
 ```
 
+Unsupported language codes raise [LanguageNotSupportedError][onnx_asr.utils.LanguageNotSupportedError]. For Canary, this also applies to `target_language`.
+
 API reference: [recognize][onnx_asr.adapters.AsrAdapter.recognize]
 
 ## Quantized models
