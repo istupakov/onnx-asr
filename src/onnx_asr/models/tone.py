@@ -9,7 +9,7 @@ import numpy.typing as npt
 import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
 from onnx_asr.utils import is_float16_array, is_float32_array
 
 
@@ -36,7 +36,7 @@ class TOneCtc(_AsrWithCtcDecoding):
         self._blank_idx = int(self.config["pad_token_id"])  # type: ignore[typeddict-item]
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return ["CoreMLExecutionProvider"]
 
     @staticmethod

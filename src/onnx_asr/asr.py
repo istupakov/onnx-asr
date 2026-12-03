@@ -2,7 +2,7 @@
 
 import json
 from abc import abstractmethod
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, Literal, Protocol, TypedDict, TypeVar
@@ -10,7 +10,7 @@ from typing import Generic, Literal, Protocol, TypedDict, TypeVar
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider
 from onnx_asr.utils import log_softmax
 
 S = TypeVar("S")
@@ -96,7 +96,7 @@ class BaseAsr(Asr):
         self._preprocessor = preprocessor_factory(self._preprocessor_name)
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> Sequence[str | Provider]:
         return []
 
     @staticmethod

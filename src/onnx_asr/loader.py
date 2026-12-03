@@ -224,13 +224,27 @@ class Manager:
         resampler_config: OnnxSessionOptions | None = None,
     ) -> None:
         """Create model manager."""
-        default_providers: list[str] = rt.get_available_providers()
-        if default_providers[0] == "AzureExecutionProvider":
-            default_providers.pop(0)
+        has_providers = getattr(sess_options, "has_providers", None)
+        has_session_providers = has_providers is not None and has_providers()
+        if has_session_providers:
+            warnings.warn(
+                "onnx-asr: Automatic provider filtering and TensorRT shape profiles do not apply to providers "
+                "selected in the top-level sess_options. To keep these defaults, select providers with providers=. "
+                "If you need SessionOptions to select providers for the model, pass them via "
+                'asr_config={"sess_options": options} so they do not affect preprocessing or resampling.',
+                stacklevel=2,
+            )
+        if not providers:
+            provider_options = None
+            if not has_session_providers:
+                default_providers: list[str] = rt.get_available_providers()
+                if default_providers and default_providers[0] == "AzureExecutionProvider":
+                    default_providers.pop(0)
+                providers = default_providers
 
         self.default_onnx_config: OnnxSessionOptions = {
             "sess_options": sess_options,
-            "providers": providers or default_providers,
+            "providers": providers,
             "provider_options": provider_options,
         }
 
@@ -250,9 +264,7 @@ class Manager:
         if self.use_numpy_preprocessors is None:
             self.use_numpy_preprocessors = not providers or providers[0] == "CPUExecutionProvider"
         if self.use_conv_preprocessors is None:
-            self.use_conv_preprocessors = self.use_numpy_preprocessors is False and (
-                not providers or providers[0] not in TensorRtOptions.get_provider_names()
-            )
+            self.use_conv_preprocessors = self.use_numpy_preprocessors is False
 
         if resampler_config is None:
             resampler_config = update_onnx_providers(
@@ -295,7 +307,7 @@ class Manager:
         return SeAdapter(se, self._create_resampler(se._get_sample_rate()))
 
     def _prepare_default_onnx_config(
-        self, excluded_providers: list[str], quantization: str | None = None
+        self, excluded_providers: Sequence[str | Provider], quantization: str | None = None
     ) -> OnnxSessionOptions:
         if quantization is not None:
             excluded_providers = list(set(excluded_providers) | set(TensorRtOptions.get_provider_names()))
@@ -429,7 +441,7 @@ def load_model(
         revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
         sess_options: Default SessionOptions for onnxruntime.
         providers: Default providers for onnxruntime.
-        provider_options: Default provider_options for onnxruntime.
+        provider_options: Options corresponding to the explicit providers list. Ignored without providers.
         cpu_preprocessing: Deprecated and ignored, use `preprocessor_config` and `resampler_config` instead.
         asr_config: ASR ONNX config.
         preprocessor_config: Preprocessor ONNX and concurrency config.
@@ -444,7 +456,8 @@ def load_model(
     """
     if cpu_preprocessing is not None:
         warnings.warn(
-            "The cpu_preprocessing argument is deprecated and ignored (use preprocessor_config and resampler_config).",
+            "onnx-asr: The cpu_preprocessing argument is deprecated and ignored "
+            "(use preprocessor_config and resampler_config).",
             stacklevel=2,
         )
 
@@ -484,7 +497,7 @@ def load_vad(
         revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
         sess_options: Optional SessionOptions for onnxruntime.
         providers: Optional providers for onnxruntime.
-        provider_options: Optional provider_options for onnxruntime.
+        provider_options: Options corresponding to the explicit providers list. Ignored without providers.
         vad_config: VAD ONNX config.
 
     Returns:
