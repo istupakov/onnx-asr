@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeAlias
 
 import onnxruntime as rt
+from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]
 
 from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter
 from onnx_asr.asr import Asr, Preprocessor
@@ -45,6 +46,8 @@ from onnx_asr.utils import (
     ModelNotSupportedError,
 )
 from onnx_asr.vad import Vad
+
+_TROUBLESHOOTING_URL = "https://istupakov.github.io/onnx-asr/troubleshooting/"
 
 AsrNames = Literal[
     "gigaam-v2-ctc",
@@ -298,6 +301,23 @@ class Manager:
             excluded_providers = list(set(excluded_providers) | set(TensorRtOptions.get_provider_names()))
         return update_onnx_providers(self.default_onnx_config, excluded_providers=excluded_providers)
 
+    @staticmethod
+    def _add_onnxruntime_load_note(exc: OnnxRuntimeFail, *, from_hf_cache: bool) -> None:
+        message = str(exc)
+        version = rt.__version__
+        if from_hf_cache and "External data path validation failed" in message and "escapes" in message:
+            exc.add_note(
+                f"onnx-asr note: ONNX Runtime {version} rejected the external weight path in the Hugging Face cache. "
+                "Try ONNX Runtime <1.24 or >=1.32.0 if compatible, or download to a local directory. "
+                f"See {_TROUBLESHOOTING_URL}#external-weights-in-the-hugging-face-cache"
+            )
+        elif "TransposeDQWeightsForMatMulNBits" in message and "Missing required scale" in message:
+            exc.add_note(
+                f"onnx-asr note: ONNX Runtime {version} failed to optimize the quantized model graph. "
+                "Try ONNX Runtime <1.25 or >=1.27.0 if compatible, or disable graph optimizations for this load. "
+                f"See {_TROUBLESHOOTING_URL}#quantized-graph-optimization"
+            )
+
     def create_asr(
         self,
         model: str | AsrNames | AsrTypeNames | None = None,
@@ -313,7 +333,12 @@ class Manager:
         resolver = create_asr_resolver(model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
         if config is None:
             config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
-        asr = resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
+        model_files = resolver.resolve_model(quantization=quantization)
+        try:
+            asr = resolver.model_type(model_files, self._create_preprocessor, config)
+        except OnnxRuntimeFail as exc:
+            self._add_onnxruntime_load_note(exc, from_hf_cache=resolver.local_dir is None)
+            raise
         asr.clamp_encoder_out_lens = TensorRtOptions.is_low_precision(config) or quantization == "fp16"
         return self._create_asr_adapter(asr)
 

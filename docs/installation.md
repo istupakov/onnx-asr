@@ -58,11 +58,11 @@ The supported platforms are primarily determined by available ONNX Runtime wheel
 | Package | Minimum Version |
 |---------|-----------------|
 | numpy | 1.23.5 |
-| onnxruntime | 1.18.1 (or any ONNX Runtime package) |
-| huggingface-hub | 0.30.2 (optional, for model downloading) |
+| onnxruntime | 1.18.1 |
+| huggingface-hub | 0.25.0 (optional, for model downloading) |
 
 > [!NOTE]
-> Older versions of ONNX Runtime packages may work but are not tested. The minimum version listed is the one used in CI testing.
+> CI tests these minimum versions. Some models may require a newer ONNX Runtime.
 
 ## Install from PyPI
 
