@@ -86,6 +86,7 @@ pymdownx.quotes.callouts = true
 pymdownx.details = {}
 pymdownx.snippets = {}
 pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
 pymdownx.arithmatex.generic = true
 toc.permalink = true
 toc.slugify.object = "pymdownx.slugs.slugify"

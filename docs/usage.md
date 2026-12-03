@@ -77,34 +77,44 @@ API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter
 
 ## Language selection
 
-Pass `language` to `recognize` for Whisper, Canary and GigaAM Multilingual v2. Use a language code such as `"ru"` or `"en"`. The same setting applies to all recordings in a batch; supported languages depend on the model.
+Pass a language code such as `"ru"` or `"en"` to `recognize(..., language=...)`. The same setting applies to every recording in a batch. Supported codes and defaults depend on the model. An unsupported code raises [LanguageNotSupportedError][onnx_asr.utils.LanguageNotSupportedError].
 
-**Whisper** detects the language when `language` is omitted. To specify it explicitly:
+=== "Whisper"
 
-```py
-import onnx_asr
+    Whisper detects the language when `language` is omitted. To specify it explicitly:
 
-model = onnx_asr.load_model("whisper-base")
-print(model.recognize("test.wav", language="en"))
-```
+    ```py
+    import onnx_asr
 
-**Canary** uses English by default. Set `language` for transcription, or also set `target_language` for translation:
+    model = onnx_asr.load_model("whisper-base")
+    print(model.recognize("test.wav", language="en"))
+    ```
 
-```py
-model = onnx_asr.load_model("nemo-canary-1b-v2")
-print(model.recognize("test.wav", language="fr"))
-print(model.recognize("test.wav", language="fr", target_language="en"))
-```
+=== "Canary"
 
-**GigaAM Multilingual v2** uses `"auto"` by default. Both raw and E2E models accept individual languages or combinations separated by a hyphen:
+    Canary defaults to English as the source language. Set `language` to specify the source language and add `target_language` to translate. An unsupported target language also raises `LanguageNotSupportedError`.
 
-```py
-model = onnx_asr.load_model("gigaam-multilingual-v2-e2e-rnnt")
-print(model.recognize("test.wav", language="ru"))
-print(model.recognize("test.wav", language="ru-en"))
-```
+    ```py
+    import onnx_asr
 
-Unsupported language codes raise [LanguageNotSupportedError][onnx_asr.utils.LanguageNotSupportedError]. For Canary, this also applies to `target_language`.
+    model = onnx_asr.load_model("nemo-canary-1b-v2")
+    # Transcribe French speech.
+    print(model.recognize("test.wav", language="fr"))
+    # Translate French speech into English.
+    print(model.recognize("test.wav", language="fr", target_language="en"))
+    ```
+
+=== "GigaAM Multilingual v2"
+
+    GigaAM Multilingual v2 uses `"auto"` by default. Both raw and E2E models accept individual languages or combinations separated by a hyphen:
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("gigaam-multilingual-v2-e2e-rnnt")
+    print(model.recognize("test.wav", language="ru"))
+    print(model.recognize("test.wav", language="ru-en"))
+    ```
 
 API reference: [recognize][onnx_asr.adapters.AsrAdapter.recognize]
 
@@ -136,26 +146,55 @@ API reference: [onnx_asr.load_model][], [with_timestamps][onnx_asr.adapters.Segm
 
 ## TensorRT
 
-Running an ONNX model on the TensorRT provider with fp16 precision:
+For installation instructions, see [Hardware Acceleration](installation.md#hardware-acceleration). The examples below show how to transcribe a WAV file with either TensorRT provider.
+
+The generated profiles for TensorRT and TensorRT RTX default to a maximum batch size of 4 and a maximum audio length of 30 seconds per item. To change either limit for new sessions in the current process, set it before calling `load_model()`:
 
 ```py
-import onnx_asr
-import tensorrt_libs  # If installed via pip tensorrt-cu12-libs
+from onnx_asr.onnx import TensorRtOptions
 
-providers = [
-    (
-        "TensorrtExecutionProvider",
-        {
-            "trt_max_workspace_size": 6 * 1024**3,  # for big models
-            "trt_fp16_enable": True,  # for auto conversion to fp16
-        },
-    )
-]
-model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=providers)
-print(model.recognize("test.wav"))
+TensorRtOptions.profile_max_shapes["batch"] = 8
+TensorRtOptions.profile_max_shapes["waveform_len_ms"] = 25_000  # 25 seconds
 ```
 
-API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize]
+=== "TensorRT RTX"
+
+    Register the TensorRT RTX plugin, then select its execution provider with CPU as a fallback:
+
+    ```py
+    import onnx_asr
+    import onnxruntime as ort
+    import onnxruntime_ep_nv_tensorrt_rtx as ep
+
+    ort.register_execution_provider_library("nv_tensorrt_rtx_ep_registration", ep.get_library_path())
+
+    model = onnx_asr.load_model(
+        "nemo-parakeet-tdt-0.6b-v3",
+        providers=["NvTensorRTRTXExecutionProvider", "CPUExecutionProvider"],
+    )
+    print(model.recognize("test.wav"))
+    ```
+
+    See the [TensorRT RTX provider options](https://nvidia.github.io/TensorRT-RTX-EP-ABI/_generated/provider-options.html).
+
+=== "TensorRT"
+
+    Enable FP16 on GPUs that support it:
+
+    ```py
+    import onnx_asr
+    # import tensorrt_libs  # Uncomment if you installed the TensorRT libraries with pip.
+
+    model = onnx_asr.load_model(
+        "nemo-parakeet-tdt-0.6b-v3",
+        providers=[("TensorrtExecutionProvider", {"trt_fp16_enable": True})],
+    )
+    print(model.recognize("test.wav"))
+    ```
+
+    See the [TensorRT provider options](https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html#configurations).
+
+API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize], [TensorRtOptions][onnx_asr.onnx.TensorRtOptions]
 
 ## VAD (Voice Activity Detection)
 

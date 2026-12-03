@@ -1,44 +1,239 @@
 # Installation
 
-The package can be installed from [PyPI](https://pypi.org/project/onnx-asr/).
-
 ## Quick Install
 
-```sh
-# CPU only / CoreML for Apple Silicon (simplest install, minimal native deps)
-pip install "onnx-asr[cpu,hub]"
+Install onnx-asr for CPU inference with automatic model downloads from Hugging Face.
 
-# With NVIDIA GPU support (requires installed CUDA/cuDNN/TensorRT)
-pip install "onnx-asr[gpu,hub]"
+=== "pip"
 
-# Using uv
-uv pip install "onnx-asr[cpu,hub]"
+    Install the latest release from [PyPI](https://pypi.org/project/onnx-asr/):
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]"
+    ```
+
+    Or install the development version directly from GitHub:
+
+    ```sh
+    pip install "onnx-asr[cpu,hub] @ git+https://github.com/istupakov/onnx-asr"
+    ```
+
+=== "uv"
+
+    Install the latest release from [PyPI](https://pypi.org/project/onnx-asr/):
+
+    ```sh
+    uv pip install "onnx-asr[cpu,hub]"
+    ```
+
+    Or install the development version directly from GitHub:
+
+    ```sh
+    uv pip install "onnx-asr[cpu,hub] @ git+https://github.com/istupakov/onnx-asr"
+    ```
+
+After installation, load a model to check that onnx-asr is working. This example downloads Parakeet on the first run and loads it on the CPU:
+
+```python
+import onnx_asr
+
+model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["CPUExecutionProvider"])
 ```
 
+To load model files from a local directory, pass `path="models/parakeet-v3"` to `load_model()`. The `hub` extra is not needed for local loading, so if you only use local models, you can just install `onnx-asr[cpu]`.
+
+For local models, `pip install onnx-asr` is enough if you already have a compatible version of ONNX Runtime installed.
+
+## Hardware Acceleration
+
+onnx-asr uses ONNX Runtime to run speech recognition models. [Execution providers (EPs)](https://onnxruntime.ai/docs/execution-providers/) let ONNX Runtime run model operations on different hardware, such as a CPU, GPU, or NPU.
+
+Different ONNX Runtime packages come with different built-in providers. For example, `onnxruntime` supports CPU inference, while `onnxruntime-gpu` adds CUDA support for NVIDIA GPUs. Install **only one** ONNX Runtime package per Python environment: they all provide the same `onnxruntime` module.
+
+Some providers are now available as [standalone plugins](https://onnxruntime.ai/docs/execution-providers/plugin-ep-libraries/usage.html). Install those alongside a compatible ONNX Runtime package, not in place of it.
+
+=== "NVIDIA RTX GPU"
+
+    Use the standalone TensorRT RTX plugin to run models on NVIDIA RTX 30-series or newer GPUs. It bundles the TensorRT RTX runtime and works with the standard `onnxruntime` package. Install both with onnx-asr:
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]" onnxruntime-ep-nv-tensorrt-rtx
+    ```
+
+    This command installs the CUDA 13 variant. If you need CUDA 12, replace `onnxruntime-ep-nv-tensorrt-rtx` with `onnxruntime-ep-nv-tensorrt-rtx-cu12`. See [NVIDIA's installation guide](https://nvidia.github.io/TensorRT-RTX-EP-ABI/installation.html) for driver and platform requirements.
+
+    Register the TensorRT RTX plugin before selecting its provider in `load_model()`:
+
+    ```python
+    import onnx_asr
+    import onnxruntime as ort
+    import onnxruntime_ep_nv_tensorrt_rtx as ep
+
+    ort.register_execution_provider_library("nv_tensorrt_rtx_ep_registration", ep.get_library_path())
+
+    model = onnx_asr.load_model(
+        "nemo-parakeet-tdt-0.6b-v3", providers=["NvTensorRTRTXExecutionProvider", "CPUExecutionProvider"]
+    )
+    ```
+
+    TensorRT RTX takes up less disk space than either setup in the **NVIDIA GPU** tab. It takes some extra time to prepare the model on the first run, but after that the model can process audio noticeably faster than with CUDA. The speedup depends on the model and the length of the audio.
+
+    On WSL2, the plugin may not detect the GPU. See [NVIDIA/TensorRT-RTX-EP-ABI#13](https://github.com/NVIDIA/TensorRT-RTX-EP-ABI/issues/13). If this happens, try CUDA or standard TensorRT in the **NVIDIA GPU** tab.
+
+=== "NVIDIA GPU"
+
+    **CUDA.** If the compatible CUDA and cuDNN libraries are already installed:
+
+    ```sh
+    pip install "onnx-asr[gpu,hub]"
+    ```
+
+    Or install the CUDA and cuDNN runtime dependencies from PyPI as well:
+
+    ```sh
+    pip install "onnx-asr[gpu,hub]" "onnxruntime-gpu[cuda,cudnn]"
+    ```
+
+    Standard PyPI wheels use CUDA 13 starting with ONNX Runtime 1.27. For CUDA 12, see the [CUDA EP requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#requirements) for compatible versions and builds.
+
+    Load the model with CUDA first and CPU as a fallback:
+
+    ```python
+    import onnx_asr
+
+    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+    ```
+
+    If ONNX Runtime cannot find the CUDA or cuDNN libraries, use [`onnxruntime.preload_dlls()`](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#preload-dlls) before loading the model (ORT 1.21+). Set `directory=""` to look in NVIDIA's Python packages, or pass the path to the directory containing the libraries.
+
+    **TensorRT.** The `onnxruntime-gpu` package also provides `TensorrtExecutionProvider`. It needs a [compatible](https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html#requirements) TensorRT installation in addition to CUDA and cuDNN. For example, ORT 1.32's standard CUDA 13 wheel uses TensorRT 10. To install those libraries with pip:
+
+    ```sh
+    pip install "tensorrt-cu13-libs>=10,<11"
+    ```
+
+    On Ubuntu or Debian, you can also install the matching libraries with `apt` by following [NVIDIA's Debian package installation guide](https://docs.nvidia.com/deeplearning/tensorrt/10.x.x/installing-tensorrt/install-debian.html).
+
+    Make sure the TensorRT libraries are visible to the system loader. You can list CUDA and CPU as fallbacks:
+
+    ```python
+    import onnx_asr
+    # import tensorrt_libs  # Uncomment only if you installed the TensorRT libraries with pip.
+
+    model = onnx_asr.load_model(
+        "nemo-parakeet-tdt-0.6b-v3",
+        providers=["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"],
+    )
+    ```
+
+=== "macOS"
+
+    **CoreML.** The standard macOS wheel includes `CoreMLExecutionProvider`.
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]"
+    ```
+
+    Select CoreML first and keep CPU as a fallback:
+
+    ```python
+    import onnx_asr
+
+    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["CoreMLExecutionProvider", "CPUExecutionProvider"])
+    ```
+
+    **MLX.** The [MLX plugin](https://pypi.org/project/onnxruntime-ep-mlx/) requires Apple Silicon, macOS 14+, and ONNX Runtime 1.31 or later.
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]" onnxruntime-ep-mlx
+    ```
+
+    Register the MLX plugin before loading the model:
+
+    ```python
+    import onnx_asr
+    import onnxruntime_ep_mlx
+
+    onnxruntime_ep_mlx.register_execution_provider_library()
+
+    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["MLXExecutionProvider", "CPUExecutionProvider"])
+    ```
+
+=== "Windows GPU"
+
+    Use [Windows ML](https://onnxruntime.ai/docs/get-started/with-windows.html) for DirectML on Windows:
+
+    ```sh
+    pip install "onnx-asr[hub]" onnxruntime-windowsml
+    ```
+
+    Select DirectML to run the model on the GPU, with CPU as a fallback:
+
+    ```python
+    import onnx_asr
+
+    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["DmlExecutionProvider", "CPUExecutionProvider"])
+    ```
+
+=== "WebGPU"
+
+    The [WebGPU plugin](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html) requires a GPU and driver that support Direct3D 12 or Vulkan on Windows, Vulkan on Linux, or Metal on macOS. Linux also requires a Vulkan loader.
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]" onnxruntime-ep-webgpu
+    ```
+
+    Register the WebGPU plugin, then select WebGPU with CPU as a fallback:
+
+    ```python
+    import onnx_asr
+    import onnxruntime as ort
+    import onnxruntime_ep_webgpu as ep
+
+    ort.register_execution_provider_library("webgpu_ep_registration", ep.get_library_path())
+
+    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["WebGpuExecutionProvider", "CPUExecutionProvider"])
+    ```
+
+=== "OpenVINO"
+
+    Use the [OpenVINO plugin](https://onnxruntime.ai/docs/execution-providers/OpenVINO-ExecutionProvider.html) to run models on Intel CPUs, GPUs, or NPUs on x86-64 systems running Windows or Linux.
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]" onnxruntime-ep-openvino
+    ```
+
+    Register the plugin, then select OpenVINO with CPU as a fallback. To target a specific Intel GPU or NPU, see the [OpenVINO device selection example](https://github.com/onnxruntime/onnxruntime-ep-openvino/blob/main/docs/QuickStart.md#python-api).
+
+    ```python
+    import onnx_asr
+    import onnxruntime as ort
+    import onnxruntime_ep_openvino as ep
+
+    ort.register_execution_provider_library("openvino_ep_registration", ep.get_library_path())
+
+    model = onnx_asr.load_model(
+        "nemo-parakeet-tdt-0.6b-v3",
+        providers=["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+    )
+    ```
+
+=== "Other"
+
+    Choose a package for your hardware and follow the linked setup instructions. Install it alongside `onnx-asr[hub]` for automatic model downloads.
+
+    | Package | Provider | Hardware | Status |
+    |---|---|---|---|
+    | [`onnxruntime-qnn`](https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html) | `QNNExecutionProvider` | Qualcomm Snapdragon | Current |
+    | [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) | `MIGraphXExecutionProvider` | AMD GPUs | Current |
+    | [`onnxruntime-cann`](https://onnxruntime.ai/docs/execution-providers/community-maintained/CANN-ExecutionProvider.html) | `CANNExecutionProvider` | Huawei Ascend NPUs | Current |
+    | [`onnxruntime-rocm`](https://onnxruntime.ai/docs/execution-providers/ROCm-ExecutionProvider.html) | `ROCMExecutionProvider` | AMD GPUs | Legacy; use [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) |
+    | [`onnxruntime-directml`](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html) | `DmlExecutionProvider` | Windows GPUs | Maintenance mode; prefer [`onnxruntime-windowsml`](https://onnxruntime.ai/docs/get-started/with-windows.html) for new installations |
+    | [`onnxruntime-trt-rtx`](https://pypi.org/project/onnxruntime-trt-rtx/) | `NvTensorRTRTXExecutionProvider` | NVIDIA RTX GPUs | Legacy; use [`onnxruntime-ep-nv-tensorrt-rtx`](https://nvidia.github.io/TensorRT-RTX-EP-ABI/installation.html) |
+    | [`onnxruntime-webgpu`](https://pypi.org/project/onnxruntime-webgpu/) | `WebGpuExecutionProvider` | WebGPU-capable GPUs | Legacy; use [`onnxruntime-ep-webgpu`](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html) |
+    | [`onnxruntime-openvino`](https://onnxruntime.ai/docs/execution-providers/OpenVINO-ExecutionProvider.html#legacy-ep-deprecated) | `OpenVINOExecutionProvider` | Intel CPUs, GPUs, and NPUs | Legacy; use [`onnxruntime-ep-openvino`](https://onnxruntime.ai/docs/execution-providers/OpenVINO-ExecutionProvider.html) |
+
 ## Requirements
-
-### ONNX Runtime Packages
-
-onnx-asr requires an ONNX Runtime package. There are several options depending on your OS and hardware:
-
-| Package | Providers | Notes |
-|---------|-----------|-------|
-| `onnxruntime` | `CPUExecutionProvider`, `CoreMLExecutionProvider` | Default, works on all platforms |
-| `onnxruntime-gpu` | `CPUExecutionProvider`, `CUDAExecutionProvider`, `TensorrtExecutionProvider` | For NVIDIA GPUs (requires NVIDIA libs) |
-| `onnxruntime-directml`, `onnxruntime-windowsml` (new) | `CPUExecutionProvider`, `DmlExecutionProvider` | DirectML - only for Windows but no additional deps |
-| `onnxruntime-webgpu` (beta) | `CPUExecutionProvider`, `WebGpuExecutionProvider` | WebGPU - cross-platform and no additional deps |
-
-Additional ONNX Runtime packages (not tested):
-
-- `onnxruntime-trt-rtx` - NVIDIA TensorRT for RTX
-- `onnxruntime-qnn` - Qualcomm Snapdragon
-- `onnxruntime-openvino` - Intel OpenVINO
-- `onnxruntime-rocm` - AMD GPUs (legacy)
-- `onnxruntime-migraphx` - AMD GPUs (new)
-- `onnxruntime-cann` - Huawei Ascend NPU
-
-> [!NOTE]
-> Only `onnxruntime` and `onnxruntime-gpu` have predefined extras (`[cpu]` and `[gpu]`). Other packages can be installed manually.
 
 ### Supported Platforms
 
@@ -63,55 +258,3 @@ The supported platforms are primarily determined by available ONNX Runtime wheel
 
 > [!NOTE]
 > CI tests these minimum versions. Some models may require a newer ONNX Runtime.
-
-## Install from PyPI
-
-1. With CPU `onnxruntime` and `huggingface-hub`:
-
-    ```sh
-    pip install "onnx-asr[cpu,hub]"
-    ```
-
-2. With `onnxruntime` for NVIDIA GPUs and `huggingface-hub`:
-
-    ```sh
-    pip install "onnx-asr[gpu,hub]"
-    ```
-
-    > [!WARNING]
-    > First, you need to install the [required](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#requirements) version of CUDA/cuDNN for `CUDAExecutionProvider` and [required](https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html#requirements) TensorRT for `TensorrtExecutionProvider` (optional).
-    > `onnxruntime-gpu` 1.27 and newer require CUDA 13. Earlier versions require CUDA 12.
-
-    You can also install `onnxruntime` CUDA/cuDNN dependencies and TensorRT via pip:
-
-    For `onnxruntime-gpu` 1.27 and newer (CUDA 13):
-
-    ```sh
-    pip install "onnxruntime-gpu[cuda,cudnn]>=1.27" tensorrt-cu13-libs
-    ```
-
-    For earlier versions (CUDA 12):
-
-    ```sh
-    pip install "onnxruntime-gpu[cuda,cudnn]<1.27" tensorrt-cu12-libs
-    ```
-
-3. With `onnxruntime` for [WinML](https://onnxruntime.ai/docs/get-started/with-windows.html) and `huggingface-hub`:
-
-    ```sh 
-    pip install "onnx-asr[hub]" onnxruntime-windowsml
-    ```
-
-4. Without `onnxruntime` and `huggingface-hub` (if you already have some version of `onnxruntime` installed and prefer to download the models yourself):
-
-    ```sh
-    pip install onnx-asr
-    ```
-
-## Install from source
-
-To install the latest version of `onnx-asr` from source with CPU inference and Hugging Face model downloads, use `pip` (or `uv pip`):
-
-```sh
-pip install "onnx-asr[cpu,hub] @ git+https://github.com/istupakov/onnx-asr"
-```
