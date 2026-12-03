@@ -23,10 +23,11 @@ Key features of **onnx-asr** include:
 
 * Supports many modern ASR [models](https://istupakov.github.io/onnx-asr/usage/#supported-model-names)
 * Runs on a wide range of devices, from small IoT/edge devices to servers with powerful GPUs ([benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/))
-* Works on Windows, Linux, and macOS on x86 and Arm CPUs, with support for CUDA, TensorRT, CoreML, DirectML, ROCm, and WebGPU
-* Supports NumPy versions from 1.23.5 to 2.5+ and Python versions from 3.11 to 3.14
+* Runs on x86 and Arm systems with Windows, Linux, or macOS
+* Supports [hardware acceleration](https://istupakov.github.io/onnx-asr/installation/#hardware-acceleration) via CUDA/TensorRT, CoreML/MLX, ROCm/MIGraphX, OpenVINO, DirectML, and WebGPU
+* Supports NumPy 1.23.5 through 2.x and Python 3.11–3.14
 * Loads models from Hugging Face or local directories, including quantized versions
-* Accepts WAV files or NumPy arrays, with built-in file reading and resampling
+* Accepts PCM WAV files or NumPy arrays, with built-in file reading and resampling
 * Supports custom models (see the [Conversion Guide](https://istupakov.github.io/onnx-asr/conversion/) for instructions)
 * Supports batch processing
 * Supports long-form recognition using [VAD](https://istupakov.github.io/onnx-asr/usage/#vad-voice-activity-detection) (Voice Activity Detection)
@@ -34,8 +35,11 @@ Key features of **onnx-asr** include:
 * Provides a fully typed and well-documented [Python API](https://istupakov.github.io/onnx-asr/reference/)
 * Provides a simple command-line interface ([CLI](https://istupakov.github.io/onnx-asr/usage/#cli))
 
-> [!NOTE]
-> Supports **Parakeet [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) (En) / [v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (Multilingual)**, **Canary [v1](https://huggingface.co/istupakov/canary-1b-flash-onnx)/[v2](https://huggingface.co/istupakov/canary-1b-v2-onnx) (Multilingual)**, **GigaAM [v2](https://huggingface.co/istupakov/gigaam-v2-onnx)/[v3](https://huggingface.co/istupakov/gigaam-v3-onnx)/[v4](https://huggingface.co/istupakov/gigaam-v4-onnx) (Ru)**, and **GigaAM Multilingual [v1](https://huggingface.co/istupakov/gigaam-multilingual-ctc-onnx)/[v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)** models!
+### Model Highlights
+
+* NeMo: **Parakeet [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) (En) / [v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (Multilingual)**, **Canary [v1](https://huggingface.co/istupakov/canary-1b-flash-onnx)/[v2](https://huggingface.co/istupakov/canary-1b-v2-onnx) (Multilingual)**
+* GigaAM: **GigaAM [v2](https://huggingface.co/istupakov/gigaam-v2-onnx)/[v3](https://huggingface.co/istupakov/gigaam-v3-onnx)/[v4](https://huggingface.co/istupakov/gigaam-v4-onnx) (Ru)**, **GigaAM Multilingual [v1](https://huggingface.co/istupakov/gigaam-multilingual-ctc-onnx)/[v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)**
+* Community Parakeet adaptations: **[Orukeet](https://istupakov.github.io/onnx-asr/community-models/#orukeet)** and **[Fluid Speech Pro](https://istupakov.github.io/onnx-asr/community-models/#fluid-speech-pro)**
 
 > [!TIP]
 > Try the onnx-asr demo on Hugging Face Spaces:
@@ -58,8 +62,7 @@ import onnx_asr
 model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
 
 # Recognize speech and print the result
-result = model.recognize("test.wav")
-print(result)
+print(model.recognize("test.wav"))
 ```
 
 > [!WARNING]
@@ -67,7 +70,7 @@ print(result)
 
 For more examples, see the [Usage Guide](https://istupakov.github.io/onnx-asr/usage/).
 
-See the [Installation Guide](https://istupakov.github.io/onnx-asr/installation/) for detailed installation instructions.
+See the [Installation Guide](https://istupakov.github.io/onnx-asr/installation/) for more installation options and system requirements. For GPU setup, see [Hardware Acceleration](https://istupakov.github.io/onnx-asr/installation/#hardware-acceleration).
 
 ## Supported Model Architectures
 
