@@ -4,6 +4,7 @@ import numpy as np
 from onnxscript import FLOAT, INT64, script
 from onnxscript import opset17 as op
 
+from preprocessors import onnx_asr_opset
 from preprocessors.fbanks import melscale_fbanks
 from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
 
@@ -33,7 +34,7 @@ stft_conv_weights_nemo = stft_conv_weights(
 )
 
 
-@script()
+@script(onnx_asr_opset)
 def normalize(x: FLOAT["batch_size", "M", "T"], lens: INT64["batch_size"]):
     lens_3d = op.Unsqueeze(lens, axes=[1, 2])
     mask = op.Range(0, op.Squeeze(op.Shape(x, start=2, end=3)), 1) < lens_3d
@@ -43,7 +44,7 @@ def normalize(x: FLOAT["batch_size", "M", "T"], lens: INT64["batch_size"]):
     return op.Where(mask, (x - mean) / (op.Sqrt(var) + 1e-5), 0.0)
 
 
-@script()
+@script(onnx_asr_opset)
 def nemo_preprocessor(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -75,7 +76,7 @@ def nemo_preprocessor(
     return normalize(op.Transpose(log_mel_spectrogram, perm=[0, 2, 1]), features_lens), features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Nemo models", default_opset=op)
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Nemo models", default_opset=op)
 def NemoPreprocessor64(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -89,7 +90,7 @@ def NemoPreprocessor64(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Nemo models", default_opset=op)
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Nemo models", default_opset=op)
 def NemoPreprocessor80(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -103,7 +104,7 @@ def NemoPreprocessor80(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Nemo models", default_opset=op)
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Nemo models", default_opset=op)
 def NemoPreprocessor128(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -117,7 +118,7 @@ def NemoPreprocessor128(
     return features, features_lens
 
 
-@script()
+@script(onnx_asr_opset)
 def nemo_preprocessor_conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -144,7 +145,9 @@ def nemo_preprocessor_conv(
     return normalize(op.Transpose(log_mel_spectrogram, perm=[0, 2, 1]), features_lens), features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Nemo models (Conv-based STFT)", default_opset=op)
+@script(
+    onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Nemo models (Conv-based STFT)", default_opset=op
+)
 def NemoPreprocessor64Conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -158,7 +161,9 @@ def NemoPreprocessor64Conv(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Nemo models (Conv-based STFT)", default_opset=op)
+@script(
+    onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Nemo models (Conv-based STFT)", default_opset=op
+)
 def NemoPreprocessor80Conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -172,7 +177,9 @@ def NemoPreprocessor80Conv(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for Nemo models (Conv-based STFT)", default_opset=op)
+@script(
+    onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for Nemo models (Conv-based STFT)", default_opset=op
+)
 def NemoPreprocessor128Conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],

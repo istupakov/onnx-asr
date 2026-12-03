@@ -3,7 +3,13 @@ from pathlib import Path
 import numpy as np
 import onnx
 
-from preprocessors import build
+from preprocessors import build, gigaam, kaldi, nemo, resample, whisper
+
+
+def _assert_no_placeholder_domain(model: onnx.ModelProto) -> None:
+    assert "this" not in {opset.domain for opset in model.opset_import}
+    assert "this" not in {fn.domain for fn in model.functions}
+    assert "this" not in {node.domain for node in model.graph.node}
 
 
 def test_build(tmp_path: Path):
@@ -20,6 +26,7 @@ def test_save_preprocessor_models(tmp_path: Path):
     for filename in files:
         onnx.checker.check_model(filename, full_check=True)
         model = onnx.load_model(filename)
+        _assert_no_placeholder_domain(model)
 
         assert len(model.graph.input) == 2
         assert model.graph.input[0].name == "waveforms"
@@ -38,6 +45,7 @@ def test_save_resampler_models(tmp_path: Path):
     for filename in files:
         onnx.checker.check_model(filename, full_check=True)
         model = onnx.load_model(filename)
+        _assert_no_placeholder_domain(model)
 
         assert len(model.graph.input) == 2
         assert model.graph.input[0].name == "waveforms"
@@ -65,3 +73,28 @@ def test_save_fbanks(tmp_path: Path):
             "whisper80",
             "whisper128",
         }
+
+
+def test_raw_preprocessor_protos_have_no_placeholder_domain():
+    for fn in (
+        gigaam.GigaamPreprocessorV2,
+        gigaam.GigaamPreprocessorV4,
+        kaldi.KaldiPreprocessor,
+        kaldi.KaldiPreprocessorFast,
+        kaldi.WespeakerPreprocessor,
+        nemo.NemoPreprocessor64,
+        nemo.NemoPreprocessor80,
+        nemo.NemoPreprocessor128,
+        whisper.WhisperPreprocessor80,
+        whisper.WhisperPreprocessor128,
+        gigaam.GigaamPreprocessorV2Conv,
+        gigaam.GigaamPreprocessorV4Conv,
+        kaldi.KaldiPreprocessorFastConv,
+        nemo.NemoPreprocessor64Conv,
+        nemo.NemoPreprocessor80Conv,
+        nemo.NemoPreprocessor128Conv,
+        whisper.WhisperPreprocessor80Conv,
+        whisper.WhisperPreprocessor128Conv,
+        resample.create_resampler(44_100, 16_000),
+    ):
+        _assert_no_placeholder_domain(fn.to_model_proto())

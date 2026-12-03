@@ -4,6 +4,7 @@ import numpy as np
 from onnxscript import FLOAT, INT64, script
 from onnxscript import opset17 as op
 
+from preprocessors import onnx_asr_opset
 from preprocessors.fbanks import melscale_fbanks
 from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
 
@@ -28,7 +29,7 @@ stft_conv_weights_v2 = stft_conv_weights(np.hanning(win_length_v2 + 1)[:-1].asty
 stft_conv_weights_v4 = stft_conv_weights(np.hanning(win_length_v4 + 1)[:-1].astype(np.float32))
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for GigaAM v2 models")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for GigaAM v2 models")
 def GigaamPreprocessorV2(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -51,7 +52,7 @@ def GigaamPreprocessorV2(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for GigaAM v3/v4 models")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for GigaAM v3/v4 models")
 def GigaamPreprocessorV4(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -68,7 +69,7 @@ def GigaamPreprocessorV4(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for GigaAM v2 models (Conv-based STFT)")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for GigaAM v2 models (Conv-based STFT)")
 def GigaamPreprocessorV2Conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
@@ -89,7 +90,7 @@ def GigaamPreprocessorV2Conv(
     return features, features_lens
 
 
-@script(doc_string="LogMelSpectrogram feature extractor for GigaAM v3/v4 models (Conv-based STFT)")
+@script(onnx_asr_opset, doc_string="LogMelSpectrogram feature extractor for GigaAM v3/v4 models (Conv-based STFT)")
 def GigaamPreprocessorV4Conv(
     waveforms: FLOAT["batch_size", "N"],
     waveforms_lens: INT64["batch_size"],
