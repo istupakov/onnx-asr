@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 import onnxruntime as rt
 
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import BaseVad
 
@@ -32,7 +32,7 @@ class PyAnnoteVad(BaseVad):
         self._num_windows = 0
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
     @staticmethod

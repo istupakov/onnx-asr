@@ -12,7 +12,7 @@ import onnxruntime as rt
 from onnxruntime import OrtValue
 
 from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, get_onnx_device
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, get_onnx_device
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array
 
 
@@ -64,7 +64,7 @@ class _Whisper(BaseAsr):
         self._detect_lang_input = np.array([[self._bos_token_id]], dtype=np.int64)
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
     @staticmethod

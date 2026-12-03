@@ -8,7 +8,7 @@ import numpy.typing as npt
 import onnxruntime as rt
 
 import onnx_asr.preprocessors
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
 from onnx_asr.utils import SampleRates, is_float32_array, is_int64_array
 
 
@@ -37,7 +37,7 @@ class Resampler:
             )
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
     def _preprocessor_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:

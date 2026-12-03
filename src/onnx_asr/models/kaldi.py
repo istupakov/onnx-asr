@@ -8,7 +8,7 @@ import numpy.typing as npt
 import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithTransducerDecoding
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 _STATE_TYPE = dict[tuple[int, ...], npt.NDArray[np.float32]]
@@ -33,7 +33,7 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         self._joiner = rt.InferenceSession(model_files["joiner"], **onnx_options)
 
     @staticmethod
-    def _get_excluded_providers() -> list[str]:
+    def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
     @staticmethod

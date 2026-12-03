@@ -10,7 +10,7 @@ Provider: TypeAlias = Literal[
     "CUDAExecutionProvider",
     "CoreMLExecutionProvider",
     "TensorrtExecutionProvider",
-    "NvTensorRtRtxExecutionProvider",
+    "NvTensorRTRTXExecutionProvider",
     "DmlExecutionProvider",
     "WebGpuExecutionProvider",
 ]
@@ -33,7 +33,7 @@ class TensorRtOptions:
 
     profile_min_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 50}
     """Minimal value for model input shapes."""
-    profile_max_shapes: ClassVar[dict[str, int]] = {"batch": 16, "waveform_len_ms": 30_000}
+    profile_max_shapes: ClassVar[dict[str, int]] = {"batch": 4, "waveform_len_ms": 30_000}
     """Maximal value for model input shapes."""
     profile_opt_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 20_000}
     """Optimal value for model input shapes."""
@@ -53,14 +53,14 @@ class TensorRtOptions:
             onnx_options,
             default_options={
                 "TensorrtExecutionProvider": cls._generate_profile("trt_profile", transform_shapes),
-                "NvTensorRtRtxExecutionProvider": cls._generate_profile("nv_profile", transform_shapes),
+                "NvTensorRTRTXExecutionProvider": cls._generate_profile("nv_profile", transform_shapes),
             },
         )
 
     @staticmethod
-    def get_provider_names() -> list[str]:
+    def get_provider_names() -> list[Provider]:
         """Get TensorRT provider names."""
-        return ["TensorrtExecutionProvider", "NvTensorRtRtxExecutionProvider"]
+        return ["TensorrtExecutionProvider", "NvTensorRTRTXExecutionProvider"]
 
     @staticmethod
     def is_low_precision(onnx_options: OnnxSessionOptions) -> bool:
@@ -97,9 +97,9 @@ def _merge_onnx_provider_options(onnx_options: OnnxSessionOptions) -> dict[str, 
 def update_onnx_providers(
     onnx_options: OnnxSessionOptions,
     *,
-    default_options: dict[str, dict[Any, Any]] | None = None,
-    new_options: dict[str, dict[Any, Any]] | None = None,
-    excluded_providers: list[str] | None = None,
+    default_options: dict[str | Provider, dict[Any, Any]] | None = None,
+    new_options: dict[str | Provider, dict[Any, Any]] | None = None,
+    excluded_providers: Sequence[str | Provider] | None = None,
 ) -> OnnxSessionOptions:
     """Update onnxruntime providers."""
     providers_dict = _merge_onnx_provider_options(onnx_options)
