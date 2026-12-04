@@ -2,13 +2,13 @@ import numpy as np
 import pytest
 
 from onnx_asr.adapters import SeAdapter
-from onnx_asr.loader import Manager
+from onnx_asr.loader import Manager, create_se_resolver
 
 
 @pytest.fixture(scope="module", params=["wespeaker/wespeaker-voxceleb-resnet34"])
 def model(request: pytest.FixtureRequest) -> SeAdapter:
     manager = Manager()
-    return manager.create_se(request.param)
+    return manager.create_se(create_se_resolver(request.param))
 
 
 def test_embedding(model: SeAdapter) -> None:

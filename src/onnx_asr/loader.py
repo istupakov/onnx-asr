@@ -3,7 +3,7 @@
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal, TypeAlias, TypedDict, Unpack
 
 import onnxruntime as rt
 from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]
@@ -112,13 +112,17 @@ AsrTypes: TypeAlias = (
 )
 
 
+class _ResolverOptions(TypedDict, total=False):
+    """Keyword options forwarded to the model resolver."""
+
+    repo_id: str | None
+    revision: str | None
+    subfolder: str | None
+    offline: bool | None
+
+
 def create_asr_resolver(
-    model: str | None = None,
-    local_dir: str | Path | None = None,
-    *,
-    subfolder: str | None = None,
-    revision: str | None = None,
-    offline: bool | None = None,
+    model: str | None = None, local_dir: str | Path | None = None, **kwargs: Unpack[_ResolverOptions]
 ) -> Resolver[AsrTypes]:
     """Create resolver for ASR models."""
     model_types: dict[str, type[AsrTypes]] = {
@@ -158,38 +162,28 @@ def create_asr_resolver(
         "alphacep/vosk-model-small-ru": KaldiTransducer,
         "t-tech/t-one": TOneCtc,
     }
-    return Resolver(model_types, model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
+    return Resolver(model_types, model, local_dir, **kwargs)
 
 
 VadTypes: TypeAlias = SileroVad | PyAnnoteVad
 
 
 def create_vad_resolver(
-    model: str | None = None,
-    local_dir: str | Path | None = None,
-    *,
-    subfolder: str | None = None,
-    revision: str | None = None,
-    offline: bool | None = None,
+    model: str | None = None, local_dir: str | Path | None = None, **kwargs: Unpack[_ResolverOptions]
 ) -> Resolver[VadTypes]:
     """Create resolver for VAD models."""
     model_types: dict[str, type[VadTypes]] = {
         "silero": SileroVad,
         "pyannote": PyAnnoteVad,
     }
-    return Resolver(model_types, model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
+    return Resolver(model_types, model, local_dir, **kwargs)
 
 
 def create_se_resolver(
-    model: str | None = None,
-    local_dir: str | Path | None = None,
-    *,
-    subfolder: str | None = None,
-    revision: str | None = None,
-    offline: bool | None = None,
+    model: str | None = None, local_dir: str | Path | None = None, **kwargs: Unpack[_ResolverOptions]
 ) -> Resolver[WespeakerEmbeddings]:
     """Create resolver for SE models."""
-    return Resolver(WespeakerEmbeddings, model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
+    return Resolver(WespeakerEmbeddings, model, local_dir, **kwargs)
 
 
 class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
@@ -199,7 +193,11 @@ class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
     """Max parallel preprocessing threads (None - auto, 1 - without parallel processing)."""
 
     use_numpy_preprocessors: bool | None
-    """Use NumPy preprocessors backend instead of ONNX."""
+    """Use NumPy preprocessors instead of ONNX.
+
+    With the default value of None, NumPy is used when the first preprocessor provider
+    is CPUExecutionProvider or no preprocessor providers are selected.
+    """
 
     use_conv_preprocessors: bool | None
     """Use Conv-based STFT in ONNX preprocessors.
@@ -207,7 +205,7 @@ class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
     op.STFT has no kernel in the CUDA execution provider (the STFT node falls
     back to CPU with host/device copies around it). The Conv-based graph runs
     natively on every provider.
-    None - auto (enabled when a CUDA execution provider is used).
+    None enables this automatically when NumPy preprocessors are disabled.
     """
 
 
@@ -332,17 +330,12 @@ class Manager:
 
     def create_asr(
         self,
-        model: str | AsrNames | AsrTypeNames | None = None,
-        local_dir: str | Path | None = None,
+        resolver: Resolver[AsrTypes],
         *,
         quantization: str | None = None,
-        subfolder: str | None = None,
-        revision: str | None = None,
-        offline: bool | None = None,
         config: OnnxSessionOptions | None = None,
     ) -> TextResultsAsrAdapter:
         """Create ASR model."""
-        resolver = create_asr_resolver(model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
         if config is None:
             config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
         model_files = resolver.resolve_model(quantization=quantization)
@@ -356,34 +349,24 @@ class Manager:
 
     def create_vad(
         self,
-        model: str | VadNames | VadTypeNames | None = None,
-        local_dir: str | Path | None = None,
+        resolver: Resolver[VadTypes],
         *,
         quantization: str | None = None,
-        subfolder: str | None = None,
-        revision: str | None = None,
-        offline: bool | None = None,
         config: OnnxSessionOptions | None = None,
     ) -> Vad:
         """Create VAD model."""
-        resolver = create_vad_resolver(model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
         if config is None:
             config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
         return resolver.model_type(resolver.resolve_model(quantization=quantization), config)
 
     def create_se(
         self,
-        model: str | None = None,
-        local_dir: str | Path | None = None,
+        resolver: Resolver[WespeakerEmbeddings],
         *,
         quantization: str | None = None,
-        subfolder: str | None = None,
-        revision: str | None = None,
-        offline: bool | None = None,
         config: OnnxSessionOptions | None = None,
     ) -> SeAdapter:
         """Create SE model."""
-        resolver = create_se_resolver(model, local_dir, subfolder=subfolder, revision=revision, offline=offline)
         if config is None:
             config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
         return self._create_se_adapter(
@@ -392,24 +375,27 @@ class Manager:
 
 
 def load_model(
-    model: str | AsrNames | AsrTypeNames,
+    model: str | AsrNames | AsrTypeNames | None = None,
     path: str | Path | None = None,
     *,
-    quantization: str | None = None,
-    subfolder: str | None = None,
+    repo_id: str | None = None,
     revision: str | None = None,
+    subfolder: str | None = None,
+    quantization: str | None = None,
     sess_options: rt.SessionOptions | None = None,
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
-    cpu_preprocessing: bool | None = None,
     asr_config: OnnxSessionOptions | None = None,
     preprocessor_config: PreprocessorRuntimeConfig | None = None,
     resampler_config: OnnxSessionOptions | None = None,
+    cpu_preprocessing: bool | None = None,
 ) -> TextResultsAsrAdapter:
     """Load ASR model.
 
     Args:
-        model: Model name or type (download from Hugging Face supported if full model name is provided):
+        model: Model name, model type, Hugging Face repository ID, or local directory
+            starting with `./`. In the last case, the type is read from `config.json`.
+            Supported model names and types include:
 
                 GigaAM v2 (`gigaam-v2-ctc` | `gigaam-v2-rnnt`)
                 GigaAM v3 (`gigaam-v3-ctc` | `gigaam-v3-rnnt` |
@@ -433,22 +419,23 @@ def load_model(
                 Whisper Base exported with onnxruntime (`whisper-ort` | `whisper-base-ort`)
                 Whisper from onnx-community (`whisper` | `onnx-community/whisper-large-v3-turbo` |
                                              `onnx-community/*whisper*`)
-        path: Path to directory with model files.
-        quantization: Model quantization (`None` | `int8` | ... ).
+        path: Local model directory or download destination. Omit when `model` is a local path.
+        repo_id: Explicit Hugging Face repository ID. If `model` is omitted, read the type from `config.json`.
+        revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
         subfolder: Relative directory or glob selecting the model export ("", "*", "**", ...).
             Globs require a unique config.json; all model paths are relative to its directory.
             None or an empty string selects the root. A literal directory may omit the config.
-        revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
+        quantization: Model quantization (`None` | `int8` | ... ).
         sess_options: Default SessionOptions for onnxruntime.
         providers: Default providers for onnxruntime.
         provider_options: Options corresponding to the explicit providers list. Ignored without providers.
-        cpu_preprocessing: Deprecated and ignored, use `preprocessor_config` and `resampler_config` instead.
         asr_config: ASR ONNX config.
         preprocessor_config: Preprocessor ONNX and concurrency config.
         resampler_config: Resampler ONNX config.
+        cpu_preprocessing: Deprecated and ignored, use `preprocessor_config` and `resampler_config` instead.
 
     Returns:
-        ASR model class.
+        ASR adapter.
 
     Raises:
         utils.ModelLoadingError: Model loading error (onnx-asr specific).
@@ -468,18 +455,19 @@ def load_model(
         preprocessor_config=preprocessor_config,
         resampler_config=resampler_config,
     )
-    return manager.create_asr(
-        model, path, quantization=quantization, subfolder=subfolder, revision=revision, config=asr_config
-    )
+
+    resolver = create_asr_resolver(model, path, repo_id=repo_id, revision=revision, subfolder=subfolder)
+    return manager.create_asr(resolver, quantization=quantization, config=asr_config)
 
 
 def load_vad(
-    model: str | VadNames | VadTypeNames = "silero",
+    model: str | VadNames | VadTypeNames | None = "silero",
     path: str | Path | None = None,
     *,
-    quantization: str | None = None,
-    subfolder: str | None = None,
+    repo_id: str | None = None,
     revision: str | None = None,
+    subfolder: str | None = None,
+    quantization: str | None = None,
     sess_options: rt.SessionOptions | None = None,
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
@@ -488,32 +476,32 @@ def load_vad(
     """Load VAD model.
 
     Args:
-        model: VAD model name or type (download from Hugging Face supported if full model name is provided).
-        path: Path to directory with model files.
-        quantization: Model quantization (`None` | `int8` | ... ).
+        model: Model name, model type, Hugging Face repository ID, or local directory
+            starting with `./`. In the last case, the type is read from `config.json`.
+            Defaults to `silero`. Pass `None` to read the type from `config.json`.
+        path: Local model directory or download destination. Omit when `model` is a local path.
+        repo_id: Explicit Hugging Face repository ID.
+        revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
         subfolder: Relative directory or glob selecting the model export ("", "*", "**", ...).
             Globs require a unique config.json; all model paths are relative to its directory.
             None or an empty string selects the root. A literal directory may omit the config.
-        revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
+        quantization: Model quantization (`None` | `int8` | ... ).
         sess_options: Optional SessionOptions for onnxruntime.
         providers: Optional providers for onnxruntime.
         provider_options: Options corresponding to the explicit providers list. Ignored without providers.
         vad_config: VAD ONNX config.
 
     Returns:
-        VAD model class.
+        Loaded VAD model.
 
     Raises:
         utils.ModelLoadingError: Model loading error (onnx-asr specific).
 
     """
     manager = Manager(sess_options, providers, provider_options)
-
+    resolver = create_vad_resolver(model, path, repo_id=repo_id, revision=revision, subfolder=subfolder)
     return manager.create_vad(
-        model,
-        path,
+        resolver,
         quantization=quantization,
-        subfolder=subfolder,
-        revision=revision,
         config=vad_config,
     )

@@ -12,7 +12,6 @@ from onnx_asr.asr import Asr, BaseAsr
 from onnx_asr.loader import (
     AsrNames,
     AsrTypeNames,
-    Manager,
     VadNames,
     VadTypeNames,
     create_asr_resolver,
@@ -167,6 +166,9 @@ def test_se_with_path(tmp_path: Path) -> None:
 def test_model_not_supported_error(tmp_path: Path) -> None:
     with pytest.raises(ModelNotSupportedError):
         create_asr_resolver("xxx", tmp_path)
+
+    with pytest.raises(ModelNotSupportedError, match="omit 'model' or use a registered model name or type"):
+        create_asr_resolver("owner/unknown", repo_id="me/export")
 
 
 @pytest.mark.parametrize("model", get_args(AsrTypeNames))
@@ -326,6 +328,22 @@ def test_without_huggingface_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert resolver.offline
     assert resolver.resolve_model(quantization="int8") == expected
 
+    with pytest.raises(NoModelNameOrPathSpecifiedError):
+        create_asr_resolver("nemo-conformer-tdt", tmp_path, offline=False)
+
+    config_path = tmp_path / "config.json"
+    config_path.write_text('{"model_type": "nemo-conformer-tdt"}')
+    monkeypatch.chdir(tmp_path.parent)
+    relative_path = f"./{tmp_path.name}"
+    resolver = create_asr_resolver(relative_path)
+    assert resolver.model_type is NemoConformerTdt
+    assert resolver.resolve_model(quantization="int8") == {
+        key: path.relative_to(tmp_path.parent) for key, path in (expected | {"config": config_path}).items()
+    }
+
+    with pytest.raises(ValueError, match="Specify the local directory .* not both"):
+        load_model(relative_path, path=tmp_path)
+
 
 def test_missing_config_for_model_type_detection(tmp_path: Path) -> None:
     with pytest.raises(ModelFileNotFoundError):
@@ -424,7 +442,7 @@ def test_remote_revision_and_subfolder(
         return str(tmp_path)
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
-    resolver = create_asr_resolver("example/model", subfolder=subfolder, revision="fixed-commit", offline=offline)
+    resolver = create_asr_resolver(repo_id="example/model", subfolder=subfolder, revision="fixed-commit", offline=offline)
     assert resolver.resolve_model(quantization="int8") == expected | {"config": config_path}
     flags = [True] if cached else [True, False]
     assert [call["local_files_only"] for call in calls] == flags * 2
@@ -559,24 +577,29 @@ def test_offline_incomplete_snapshot_error(monkeypatch: pytest.MonkeyPatch) -> N
         create_asr_resolver("onnx-community/whisper-tiny", offline=True).resolve_model(quantization="fp16")
 
 
-# Public loading functions.
+# Loading options.
 
 
-@pytest.mark.parametrize("load_function", [load_model, load_vad, Manager.create_se])
+@pytest.mark.parametrize("load_function", [load_model, load_vad, pytest.param(create_se_resolver, id="create_se")])
 def test_public_parameters_reach_resolver(
     load_function: Callable[..., object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def create_resolver(*_args: object, **kwargs: Any) -> None:
+    models: list[object] = []
+
+    def create_resolver(*args: object, **kwargs: Any) -> None:
+        models.append(args[1])
+        assert kwargs["repo_id"] == "example/model"
         assert kwargs["subfolder"] == "export"
         assert kwargs["revision"] == "release"
         msg = "resolver reached"
         raise RuntimeError(msg)
 
     monkeypatch.setattr("onnx_asr.loader.Resolver", create_resolver)
-    if load_function is Manager.create_se:
-        load_function = Manager().create_se
     with pytest.raises(RuntimeError, match="resolver reached"):
-        load_function("example/model", subfolder="export", revision="release")
+        load_function(repo_id="example/model", subfolder="export", revision="release")
+    with pytest.raises(RuntimeError, match="resolver reached"):
+        load_function(model=None, repo_id="example/model", subfolder="export", revision="release")
+    assert models == ["silero" if load_function is load_vad else None, None]
 
 
 # Integration tests using Hugging Face repositories or cache.

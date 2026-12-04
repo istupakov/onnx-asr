@@ -52,12 +52,12 @@ T = TypeVar("T", bound=_Model)
 class Resolver(Generic[T]):
     """Model resolver."""
 
-    offline: bool = False
+    model_type: type[T]
     local_dir: Path | None = None
     repo_id: str | None = None
-    model_type: type[T]
     revision: str | None
     subfolder: Path | None
+    offline: bool
 
     def __init__(
         self,
@@ -65,28 +65,39 @@ class Resolver(Generic[T]):
         model: str | None = None,
         local_dir: str | Path | None = None,
         *,
-        subfolder: str | None = None,
+        repo_id: str | None = None,
         revision: str | None = None,
+        subfolder: str | None = None,
         offline: bool | None = None,
     ):
         """Create model resolver."""
         subfolder_pattern = self._validate_subfolder(subfolder)
-        self.revision = revision
         self._config_pattern = (subfolder_pattern / "config.json").as_posix()
         self.subfolder = None if has_magic(subfolder_pattern.as_posix()) else subfolder_pattern
+        self.revision = revision
 
         if model is not None:
-            if "/" in model:
-                self.repo_id = model
-            elif model in model_repos:
-                self.repo_id = model_repos[model]
+            if model.startswith("./"):
+                if local_dir is not None:
+                    msg = "Specify the local directory either in 'model' or via 'path' ('local_dir'), not both."
+                    raise ValueError(msg)
+                local_dir = model
+            elif "/" in model and repo_id is None:
+                repo_id = model
+            elif model in model_repos and repo_id is None:
+                repo_id = model_repos[model]
             elif not (isinstance(model_type, dict) and model in model_type):
-                raise ModelNotSupportedError(model)
+                error = ModelNotSupportedError(model)
+                if repo_id is not None:
+                    error.add_note(
+                        "When 'repo_id' is set, omit 'model' or use a registered model name or type for 'model'."
+                    )
+                raise error
 
-        if local_dir is not None:
-            self.local_dir = Path(local_dir)
-            if self.local_dir.exists() and not self.local_dir.is_dir():
-                raise ModelPathNotDirectoryError(self.local_dir)
+        self.repo_id = repo_id
+        self.local_dir = Path(local_dir) if local_dir is not None else None
+        if self.local_dir is not None and self.local_dir.exists() and not self.local_dir.is_dir():
+            raise ModelPathNotDirectoryError(self.local_dir)
 
         self.offline = offline if offline is not None else self.local_dir is not None and self.local_dir.exists()
 

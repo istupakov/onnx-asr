@@ -260,9 +260,9 @@ demo.launch()
 
 API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize]
 
-## Load ONNX model from local directory
+## Load an ONNX model from a local directory
 
-Load ONNX model from local directory and recognize WAV file:
+Pass the model name or type followed by the directory containing the model files:
 
 ```py
 import onnx_asr
@@ -271,10 +271,27 @@ model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", "models/parakeet-v3")
 print(model.recognize("test.wav"))
 ```
 
+If the directory's `config.json` specifies a supported `model_type`, you can shorten the call by passing just
+the directory path, starting with `./`:
+
+```py
+model = onnx_asr.load_model("./models/parakeet-v3")
+```
+
 API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize]
 
-> [!NOTE]
-> If the directory does not exist, it will be created and the model will be loaded into it.
+## Download an ONNX model to a specific directory
+
+To download a model from Hugging Face into a directory of your choice, pass a destination that doesn't exist yet.
+`load_model` creates the directory, downloads the model files into it, and returns the loaded model:
+
+```py
+import onnx_asr
+
+model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", "downloads/parakeet-v3")
+```
+
+If the directory already exists, `load_model` uses it as a local model directory instead.
 
 ## Model revisions
 
@@ -289,7 +306,7 @@ model = onnx_asr.load_model(
 ```
 
 Use a full commit hash to pin a specific version of the model files.
-`revision` also works with `load_vad` and `Manager.create_asr/create_vad`.
+`revision` also works with `load_vad`.
 It is ignored when loading existing local files.
 
 ## Load a custom ONNX model from Hugging Face
