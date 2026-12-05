@@ -9,7 +9,18 @@ import numpy.typing as npt
 import sherpa_onnx
 
 from onnx_asr.asr import TimestampedResult
-from onnx_asr.resolver import Resolver
+from onnx_asr.resolver import ModelSpec, Resolver
+
+
+def _sherpa_file_patterns(quantization: str | None) -> dict[str, str]:
+    suffix = "?" + quantization if quantization else ""
+    return {
+        "encoder": f"*/encoder{suffix}.onnx",
+        "decoder": f"*/decoder{suffix}.onnx",
+        "joiner": f"*/joiner{suffix}.onnx",
+        "tokens": "*/tokens.txt",
+        "bpe_vocab": "*/unigram_500.vocab",
+    }
 
 
 class SherpaASR:
@@ -25,7 +36,7 @@ class SherpaASR:
         **kwargs: Any,
     ):
         """Create wrapper."""
-        resolver = Resolver(SherpaASR, repo_id, local_dir, offline=offline)
+        resolver = Resolver(ModelSpec(SherpaASR, _sherpa_file_patterns), repo_id, local_dir, offline=offline)
         model_files = resolver.resolve_model(quantization=quantization)
 
         self._recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
@@ -37,17 +48,6 @@ class SherpaASR:
             modeling_unit="bpe",
             **kwargs,
         )
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"*/encoder{suffix}.onnx",
-            "decoder": f"*/decoder{suffix}.onnx",
-            "joiner": f"*/joiner{suffix}.onnx",
-            "tokens": "*/tokens.txt",
-            "bpe_vocab": "*/unigram_500.vocab",
-        }
 
     @staticmethod
     def _get_sample_rate() -> Literal[8_000, 16_000]:

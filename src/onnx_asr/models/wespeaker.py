@@ -37,11 +37,6 @@ class WespeakerEmbeddings(SpeakerEmbedding):
     def _get_excluded_providers() -> list[Provider]:
         return []
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"*{suffix}.onnx"}
-
     def embedding(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]
     ) -> npt.NDArray[np.float32]:

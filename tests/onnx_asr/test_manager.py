@@ -1,7 +1,7 @@
 import onnxruntime as rt
 import pytest
 
-from onnx_asr.loader import Manager
+from onnx_asr.manager import Manager
 from onnx_asr.onnx import TensorRtOptions
 
 

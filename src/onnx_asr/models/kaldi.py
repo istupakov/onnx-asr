@@ -36,16 +36,6 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
     def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"*/encoder{suffix}.onnx",
-            "decoder": f"*/decoder{suffix}.onnx",
-            "joiner": f"*/joiner{suffix}.onnx",
-            "vocab": "*/tokens.txt",
-        }
-
     @property
     def _preprocessor_name(self) -> str:
         assert self.config.get("features_size", 80) == 80

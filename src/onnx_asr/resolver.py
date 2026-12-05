@@ -1,9 +1,11 @@
 """Resolve model files from local directories or Hugging Face Hub."""
 
 import json
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from glob import has_magic
 from pathlib import Path
-from typing import Generic, Protocol, TypeVar
+from typing import Generic, TypeVar
 
 from onnx_asr.utils import (
     InvalidModelTypeInConfigError,
@@ -14,45 +16,33 @@ from onnx_asr.utils import (
     NoModelNameOrPathSpecifiedError,
 )
 
-model_repos = {
-    "gigaam-v2-ctc": "istupakov/gigaam-v2-onnx",
-    "gigaam-v2-rnnt": "istupakov/gigaam-v2-onnx",
-    "gigaam-v3-ctc": "istupakov/gigaam-v3-onnx",
-    "gigaam-v3-rnnt": "istupakov/gigaam-v3-onnx",
-    "gigaam-v3-e2e-ctc": "istupakov/gigaam-v3-onnx",
-    "gigaam-v3-e2e-rnnt": "istupakov/gigaam-v3-onnx",
-    "gigaam-v4-ctc": "istupakov/gigaam-v4-onnx",
-    "gigaam-v4-rnnt": "istupakov/gigaam-v4-onnx",
-    "gigaam-v4-e2e-ctc": "istupakov/gigaam-v4-onnx",
-    "gigaam-v4-e2e-rnnt": "istupakov/gigaam-v4-onnx",
-    "gigaam-multilingual-ctc": "istupakov/gigaam-multilingual-ctc-onnx",
-    "gigaam-multilingual-large-ctc": "istupakov/gigaam-multilingual-large-ctc-onnx",
-    "gigaam-multilingual-v2-rnnt": "istupakov/gigaam-multilingual-v2-onnx",
-    "gigaam-multilingual-v2-e2e-rnnt": "istupakov/gigaam-multilingual-v2-onnx",
-    "nemo-fastconformer-ru-ctc": "istupakov/stt_ru_fastconformer_hybrid_large_pc_onnx",
-    "nemo-fastconformer-ru-rnnt": "istupakov/stt_ru_fastconformer_hybrid_large_pc_onnx",
-    "nemo-parakeet-ctc-0.6b": "istupakov/parakeet-ctc-0.6b-onnx",
-    "nemo-parakeet-rnnt-0.6b": "istupakov/parakeet-rnnt-0.6b-onnx",
-    "nemo-parakeet-tdt-0.6b-v2": "istupakov/parakeet-tdt-0.6b-v2-onnx",
-    "nemo-parakeet-tdt-0.6b-v3": "istupakov/parakeet-tdt-0.6b-v3-onnx",
-    "nemo-canary-1b-v2": "istupakov/canary-1b-v2-onnx",
-    "whisper-base": "istupakov/whisper-base-onnx",
-    "silero": "istupakov/silero-vad-onnx",
-}
+T = TypeVar("T")
+T_co = TypeVar("T_co", covariant=True)
 
 
-class _Model(Protocol):
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]: ...
+@dataclass(frozen=True)
+class ModelSpec(Generic[T_co]):
+    """Describe the implementation and file layout of a model export.
 
+    Attributes:
+        model_type: Class used to instantiate the model.
+        file_patterns: Callable that takes a quantization name (or `None` for the
+            default) and returns file roles mapped to glob patterns relative to the
+            model directory.
+        repo_id: Default Hugging Face repository when this specification is selected
+            directly, not when it is inferred from `config.json`.
 
-T = TypeVar("T", bound=_Model)
+    """
+
+    model_type: type[T_co]
+    file_patterns: Callable[[str | None], Mapping[str, str]]
+    repo_id: str | None = None
 
 
 class Resolver(Generic[T]):
-    """Model resolver."""
+    """Select a model specification and locate its files locally or on the Hub."""
 
-    model_type: type[T]
+    model_spec: ModelSpec[T]
     local_dir: Path | None = None
     repo_id: str | None = None
     revision: str | None
@@ -61,7 +51,7 @@ class Resolver(Generic[T]):
 
     def __init__(
         self,
-        model_type: type[T] | dict[str, type[T]],
+        models: ModelSpec[T] | Mapping[str, ModelSpec[T]],
         model: str | None = None,
         local_dir: str | Path | None = None,
         *,
@@ -70,13 +60,31 @@ class Resolver(Generic[T]):
         subfolder: str | None = None,
         offline: bool | None = None,
     ):
-        """Create model resolver."""
-        subfolder_pattern = self._validate_subfolder(subfolder)
-        self._config_pattern = (subfolder_pattern / "config.json").as_posix()
-        self.subfolder = None if has_magic(subfolder_pattern.as_posix()) else subfolder_pattern
-        self.revision = revision
+        """Create a resolver for a model source.
+
+        Args:
+            models: A fixed model specification or a mapping of names to specifications.
+                When inferring from the source, use `model_type` from `config.json` as the lookup key.
+            model: Model name, Hub repository ID (when `repo_id` is omitted), or local
+                directory starting with `./` (instead of `local_dir`).
+            local_dir: Local model directory or download destination.
+            repo_id: Explicit Hub repository ID, overriding any specification default.
+            revision: Hub branch, tag, or commit.
+            subfolder: Relative directory within the source, or a glob that selects
+                exactly one directory containing `config.json`. Defaults to the root.
+            offline: Use only local files or the Hub cache if true. If false, a Hub
+                repository is required. If omitted, use offline mode when the local
+                directory already exists.
+
+        """
+        if isinstance(models, ModelSpec):
+            model_spec, model_specs = models, None
+        else:
+            model_spec, model_specs = None, models
 
         if model is not None:
+            model_spec = model_specs.get(model) if model_specs is not None else model_spec
+
             if model.startswith("./"):
                 if local_dir is not None:
                     msg = "Specify the local directory either in 'model' or via 'path' ('local_dir'), not both."
@@ -84,27 +92,31 @@ class Resolver(Generic[T]):
                 local_dir = model
             elif "/" in model and repo_id is None:
                 repo_id = model
-            elif model in model_repos and repo_id is None:
-                repo_id = model_repos[model]
-            elif not (isinstance(model_type, dict) and model in model_type):
-                error = ModelNotSupportedError(model)
-                if repo_id is not None:
-                    error.add_note(
-                        "When 'repo_id' is set, omit 'model' or use a registered model name or type for 'model'."
-                    )
-                raise error
+            elif model_specs is None or model_spec is None:
+                raise ModelNotSupportedError(model)
 
-        self.repo_id = repo_id
+        default_repo_id = model_spec.repo_id if model_spec is not None else None
+        self.repo_id = repo_id if repo_id is not None else default_repo_id
+        self.revision = revision
+
         self.local_dir = Path(local_dir) if local_dir is not None else None
         if self.local_dir is not None and self.local_dir.exists() and not self.local_dir.is_dir():
             raise ModelPathNotDirectoryError(self.local_dir)
+
+        subfolder_pattern = self._validate_subfolder(subfolder)
+        self._config_pattern = (subfolder_pattern / "config.json").as_posix()
+        self.subfolder = None if has_magic(subfolder_pattern.as_posix()) else subfolder_pattern
 
         self.offline = offline if offline is not None else self.local_dir is not None and self.local_dir.exists()
 
         if not (self.repo_id or (self.offline and self.local_dir)):
             raise NoModelNameOrPathSpecifiedError
 
-        self.model_type = self._resolve_model_type(model_type, model)
+        if model_spec:
+            self.model_spec = model_spec
+        else:
+            assert model_specs is not None
+            self.model_spec = self._resolve_model_spec(model_specs)
 
     @staticmethod
     def _validate_subfolder(subfolder: str | None) -> Path:
@@ -117,19 +129,19 @@ class Resolver(Generic[T]):
             raise ValueError(msg)
         return subfolder_pattern
 
-    def _resolve_model_type(self, model_type: type[T] | dict[str, type[T]], model: str | None) -> type[T]:
-        if isinstance(model_type, type):
-            return model_type
-        if model in model_type:
-            return model_type[model]
-
+    def _resolve_model_spec(self, model_specs: Mapping[str, ModelSpec[T]]) -> ModelSpec[T]:
         with self.resolve_config().open("rt", encoding="utf-8") as f:
             config = json.load(f)
 
         config_model_type = config.get("model_type") if isinstance(config, dict) else None
-        if not isinstance(config_model_type, str) or "/" in config_model_type or config_model_type not in model_type:
+        if not isinstance(config_model_type, str) or "/" in config_model_type or config_model_type not in model_specs:
             raise InvalidModelTypeInConfigError(str(config_model_type))
-        return model_type[config_model_type]
+        return model_specs[config_model_type]
+
+    @property
+    def model_type(self) -> type[T]:
+        """Return the model class from the resolved specification."""
+        return self.model_spec.model_type
 
     def _resolve_model_path(self, snapshot_path: Path) -> Path:
         if self.subfolder is None:
@@ -145,7 +157,7 @@ class Resolver(Generic[T]):
         if self.subfolder is None:
             self._download_config(local_files_only=local_files_only)
         assert self.subfolder is not None
-        files = ["config.json", "config.yaml", *self.model_type._get_model_files(quantization).values()]
+        files = ["config.json", "config.yaml", *self.model_spec.file_patterns(quantization).values()]
         files += [
             str(file_path.with_suffix(suffix))
             for file in files
@@ -200,8 +212,7 @@ class Resolver(Generic[T]):
 
     def _resolve_model_files(self, path: Path, quantization: str | None) -> dict[str, Path]:
         files = {
-            key: self._find_file(path, filename)
-            for key, filename in self.model_type._get_model_files(quantization).items()
+            key: self._find_file(path, pattern) for key, pattern in self.model_spec.file_patterns(quantization).items()
         }
         config_path = path / "config.json"
         if config_path.is_file():
@@ -209,7 +220,7 @@ class Resolver(Generic[T]):
         return files
 
     def resolve_config(self) -> Path:
-        """Resolve path to model config."""
+        """Locate `config.json` in the selected model directory."""
         try:
             if self.local_dir:
                 return self._find_file(self._resolve_model_path(self.local_dir), "config.json")
@@ -220,7 +231,16 @@ class Resolver(Generic[T]):
             return self._download_config(local_files_only=False)
 
     def resolve_model(self, *, quantization: str | None = None) -> dict[str, Path]:
-        """Resolve paths to model files."""
+        """Locate the model files, downloading missing files when online.
+
+        Args:
+            quantization: Quantization name passed to the specification, or `None`
+                for its default file layout.
+
+        Returns:
+            Paths keyed by file role, plus `config` if `config.json` is present.
+
+        """
         try:
             model_path = (
                 self._resolve_model_path(self.local_dir)

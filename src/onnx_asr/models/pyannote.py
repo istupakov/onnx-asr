@@ -36,11 +36,6 @@ class PyAnnoteVad(BaseVad):
         return TensorRtOptions.get_provider_names()
 
     @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"**/model{suffix}.onnx"}
-
-    @staticmethod
     def _sample2frame(l_in: int) -> int:
         return (l_in - PyAnnoteVad.RECEPTIVE_FIELD) // PyAnnoteVad.STRIDE + 1
 
