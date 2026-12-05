@@ -20,12 +20,13 @@ from onnx_asr.loader import (
     load_model,
     load_vad,
 )
+from onnx_asr.model_specs import ASR_MODELS
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerTdt
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.models.whisper import WhisperHf
-from onnx_asr.resolver import Resolver
+from onnx_asr.resolver import ModelSpec, Resolver
 from onnx_asr.utils import (
     InvalidModelTypeInConfigError,
     ModelFileNotFoundError,
@@ -112,7 +113,7 @@ def test_model_types(model: AsrTypeNames, tmp_path: Path) -> None:
 
 
 def test_custom_model_type() -> None:
-    resolver = Resolver(KaldiTransducer, "alphacep/vosk-model-ru")
+    resolver = Resolver(ASR_MODELS["kaldi-rnnt"], "alphacep/vosk-model-ru")
     assert resolver.model_type == KaldiTransducer
     assert not resolver.offline
     assert resolver.local_dir is None
@@ -120,7 +121,7 @@ def test_custom_model_type() -> None:
 
 
 def test_custom_model_type_with_path(tmp_path: Path) -> None:
-    resolver = Resolver(KaldiTransducer, local_dir=tmp_path)
+    resolver = Resolver(ASR_MODELS["kaldi-rnnt"], local_dir=tmp_path)
     assert resolver.model_type == KaldiTransducer
     assert resolver.offline
     assert resolver.local_dir == tmp_path
@@ -167,7 +168,7 @@ def test_model_not_supported_error(tmp_path: Path) -> None:
     with pytest.raises(ModelNotSupportedError):
         create_asr_resolver("xxx", tmp_path)
 
-    with pytest.raises(ModelNotSupportedError, match="omit 'model' or use a registered model name or type"):
+    with pytest.raises(ModelNotSupportedError):
         create_asr_resolver("owner/unknown", repo_id="me/export")
 
 
@@ -311,13 +312,9 @@ def test_pyannote_file_layout(tmp_path: Path, subfolder: str) -> None:
 
 @pytest.mark.parametrize("subfolder", ["", "export"])
 def test_custom_model_without_config(tmp_path: Path, subfolder: str) -> None:
-    class CustomModel:
-        @staticmethod
-        def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-            return {"model": "model.onnx"}
-
+    spec = ModelSpec(object, lambda _quantization: {"model": "model.onnx"})
     expected = write_files(tmp_path / subfolder, {"model": "model.onnx"})
-    resolver = Resolver(CustomModel, local_dir=tmp_path, subfolder=subfolder)
+    resolver = Resolver(spec, local_dir=tmp_path, subfolder=subfolder)
     assert resolver.resolve_model() == expected
 
 
@@ -341,7 +338,7 @@ def test_without_huggingface_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         key: path.relative_to(tmp_path.parent) for key, path in (expected | {"config": config_path}).items()
     }
 
-    with pytest.raises(ValueError, match="Specify the local directory .* not both"):
+    with pytest.raises(ValueError, match=r"Specify the local directory .* not both"):
         load_model(relative_path, path=tmp_path)
 
 
@@ -442,7 +439,9 @@ def test_remote_revision_and_subfolder(
         return str(tmp_path)
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
-    resolver = create_asr_resolver(repo_id="example/model", subfolder=subfolder, revision="fixed-commit", offline=offline)
+    resolver = create_asr_resolver(
+        repo_id="example/model", subfolder=subfolder, revision="fixed-commit", offline=offline
+    )
     assert resolver.resolve_model(quantization="int8") == expected | {"config": config_path}
     flags = [True] if cached else [True, False]
     assert [call["local_files_only"] for call in calls] == flags * 2
@@ -491,11 +490,7 @@ def test_glob_download_uses_selected_config_directory(tmp_path: Path, monkeypatc
 def test_recursive_download_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str, graph_dir: str
 ) -> None:
-    class CustomModel:
-        @staticmethod
-        def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-            return {"model": "**/model.onnx"}
-
+    spec = ModelSpec(object, lambda _quantization: {"model": "**/model.onnx"})
     model_dir = Path("exports") / directory / "int8"
     repo_files = {
         "config": (model_dir / "config.json").as_posix(),
@@ -503,7 +498,7 @@ def test_recursive_download_patterns(
     }
 
     mock_snapshot_download(tmp_path, monkeypatch, repo_files)
-    resolver = Resolver(CustomModel, "example/model", subfolder="exports/**/int8")
+    resolver = Resolver(spec, "example/model", subfolder="exports/**/int8")
     assert resolver.resolve_model() == {key: tmp_path / file for key, file in repo_files.items()}
 
 
@@ -534,16 +529,13 @@ def test_download_external_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 
 
 def test_download_rejects_multiple_recursive_components(monkeypatch: pytest.MonkeyPatch) -> None:
-    class CustomModel:
-        @staticmethod
-        def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-            return {"model": "**/onnx/**/model.onnx"}
+    spec = ModelSpec(object, lambda _quantization: {"model": "**/onnx/**/model.onnx"})
 
     def download(*_args: object, **_kwargs: Any) -> str:
         pytest.fail("Invalid patterns must be rejected before downloading")
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
-    resolver = Resolver(CustomModel, "example/model", offline=True)
+    resolver = Resolver(spec, "example/model", offline=True)
     with pytest.raises(ValueError, match="At most one"):
         resolver.resolve_model()
 

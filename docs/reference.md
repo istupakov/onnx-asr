@@ -14,7 +14,7 @@
 
 ::: onnx_asr.onnx.OnnxSessionOptions
 
-::: onnx_asr.loader.PreprocessorRuntimeConfig
+::: onnx_asr.manager.PreprocessorRuntimeConfig
 
 ::: onnx_asr.onnx.TensorRtOptions
 

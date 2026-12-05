@@ -67,10 +67,6 @@ class _Whisper(BaseAsr):
     def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        return {"vocab": "vocab.json", "added_tokens": "added_tokens.json"}
-
     def _encode(self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]) -> OrtValue:
         input_features, _ = self._preprocessor(waveforms, waveforms_len)
         return OrtValue.ortvalue_from_numpy(input_features)
@@ -117,11 +113,6 @@ class WhisperOrt(_Whisper):
         super().__init__(model_files, preprocessor_factory, onnx_options)
         self._model = rt.InferenceSession(model_files["model"], **onnx_options)
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"whisper-*_beamsearch{suffix}.onnx"} | _Whisper._get_model_files(quantization)
-
     @property
     def _preprocessor_name(self) -> str:
         return f"whisper{self.config.get('features_size', 80)}"
@@ -159,14 +150,6 @@ class WhisperHf(_Whisper):
         self._encoder = rt.InferenceSession(model_files["encoder"], **onnx_options)
         self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
         self._device_type, self._device_id = get_onnx_device(self._encoder)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"**/encoder_model{suffix}.onnx",
-            "decoder": f"**/decoder_model_merged{suffix}.onnx",
-        } | _Whisper._get_model_files(suffix)
 
     @property
     def _preprocessor_name(self) -> str:

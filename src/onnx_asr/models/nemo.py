@@ -13,10 +13,6 @@ from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64
 
 
 class _NemoConformer(_AsrWithDecoding):
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        return {"vocab": "vocab.txt"}
-
     @property
     def _features_size(self) -> int:
         return self.config.get("features_size", 80)
@@ -51,11 +47,6 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
         # Some convolutional CTC exports omit the length input.
         self._model_has_length = any(i.name == "length" for i in self._model.get_inputs())
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx"} | _NemoConformer._get_model_files(quantization)
-
     def _encode(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
@@ -83,14 +74,6 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
             model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
         )
         self._decoder_joint = rt.InferenceSession(model_files["decoder_joint"], **onnx_options)
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"encoder-model{suffix}.onnx",
-            "decoder_joint": f"decoder_joint-model{suffix}.onnx",
-        } | _NemoConformer._get_model_files(quantization)
 
     @property
     def _max_tokens_per_step(self) -> int:
@@ -180,14 +163,6 @@ class NemoConformerAED(_NemoConformer):
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
         return [*TensorRtOptions.get_provider_names(), "CoreMLExecutionProvider"]
-
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {
-            "encoder": f"encoder-model{suffix}.onnx",
-            "decoder": f"decoder-model{suffix}.onnx",
-        } | _NemoConformer._get_model_files(quantization)
 
     @property
     def _max_sequence_length(self) -> int:

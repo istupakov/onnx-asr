@@ -24,11 +24,6 @@ class Wav2Vec2Ctc(_AsrWithCtcDecoding):
         super().__init__(model_files, preprocessor_factory, onnx_options)
         self._model = rt.InferenceSession(model_files["model"], **onnx_options)
 
-    @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx", "vocab": "vocab.txt"}
-
     @property
     def _preprocessor_name(self) -> str:
         return "identity"

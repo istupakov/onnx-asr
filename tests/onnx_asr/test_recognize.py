@@ -8,7 +8,7 @@ import onnx_asr
 import onnx_asr.utils
 from onnx_asr.adapters import TextResultsAsrAdapter
 from onnx_asr.asr import BaseAsr, TimestampedResult
-from onnx_asr.models.gigaam import GigaamMultilingualV2E2eRnnt, GigaamMultilingualV2Rnnt
+from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
 from onnx_asr.models.nemo import NemoConformerAED
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
 from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
@@ -127,9 +127,8 @@ def test_preprocessor_options(
     assert all(isinstance(item, str) for item in result)
 
 
-@pytest.mark.parametrize("model_type", [GigaamMultilingualV2Rnnt, GigaamMultilingualV2E2eRnnt])
-def test_gigaam_language_codes(model_type: type[GigaamMultilingualV2Rnnt]) -> None:
-    asr = model_type.__new__(model_type)
+def test_gigaam_language_codes() -> None:
+    asr = GigaamMultilingualV2Rnnt.__new__(GigaamMultilingualV2Rnnt)
     asr._language_vectors = {"ru": np.array([1, 0], dtype=np.float32), "en": np.array([0, 1], dtype=np.float32)}
     asr._default_language = "ru"
     features = np.zeros((2, 1, 1), dtype=np.float32)

@@ -99,10 +99,6 @@ class BaseAsr(Asr):
     def _get_excluded_providers() -> Sequence[str | Provider]:
         return []
 
-    @staticmethod
-    @abstractmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]: ...
-
     @property
     @abstractmethod
     def _preprocessor_name(self) -> str: ...

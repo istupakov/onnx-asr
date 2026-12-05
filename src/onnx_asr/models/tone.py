@@ -40,11 +40,6 @@ class TOneCtc(_AsrWithCtcDecoding):
         return ["CoreMLExecutionProvider"]
 
     @staticmethod
-    def _get_model_files(quantization: str | None = None) -> dict[str, str]:
-        suffix = "?" + quantization if quantization else ""
-        return {"model": f"model{suffix}.onnx"}
-
-    @staticmethod
     def _get_sample_rate() -> Literal[8_000, 16_000]:
         return 8_000
 
