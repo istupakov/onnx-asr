@@ -5,14 +5,7 @@ publishes language fine-tunes, additional model families, and optimized ONNX exp
 
 [Browse models tagged `onnx-asr`](https://huggingface.co/models?other=onnx-asr&sort=trending)
 
-Use the full Hugging Face repository ID to load a compatible export:
-
-```py
-import onnx_asr
-
-model = onnx_asr.load_model("FluidVoice-Labs/fluid-speech-pro-onnx", quantization="int8")
-print(model.recognize("test.wav"))
-```
+Use the full Hugging Face repository ID to load a compatible export.
 
 > [!NOTE]
 > Reviewed on **December 2, 2026** using current model cards, configs, and file
@@ -29,7 +22,18 @@ These ONNX exports are published by the authors or teams behind the source model
 
 [Orukeet](https://huggingface.co/oruk/orukeet) adapts Parakeet TDT v3 for 25 European
 languages. The authors provide a combined INT8 ONNX export; select its directory
-with `subfolder`. See the [loading example](usage.md#model-subfolders).
+with [`subfolder`](usage.md#model-subfolders).
+
+```py
+import onnx_asr
+
+model = onnx_asr.load_model(
+    "oruk/orukeet",
+    subfolder="onnx/combined-v0.1.0-int8",
+    quantization="int8",
+)
+print(model.recognize("test.wav"))
+```
 
 License: CC BY-SA 4.0.
 
@@ -40,6 +44,16 @@ from FluidVoice Labs, is based on Parakeet TDT v3 and covers 25 European languag
 The repository provides FP32 and INT8 exports with direct onnx-asr loading, plus
 an optional clean mode for removing fillers and repetitions. Its model card
 includes loading instructions and the authors' comparisons with NeMo.
+
+```py
+import onnx_asr
+
+model = onnx_asr.load_model("FluidVoice-Labs/fluid-speech-pro-onnx", quantization="int8")
+print(model.recognize("test.wav"))
+```
+
+Omit `quantization="int8"` to load the FP32 export.
+
 License: CC BY 4.0.
 
 ### Koyal

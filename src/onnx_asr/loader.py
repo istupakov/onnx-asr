@@ -3,7 +3,7 @@
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, Unpack
 
 import onnxruntime as rt
 
@@ -12,7 +12,7 @@ from onnx_asr.adapters import TextResultsAsrAdapter
 from onnx_asr.model_specs import ASR_MODELS, VAD_MODELS, WESPEAKER, AsrTypes, VadTypes
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.onnx import OnnxSessionOptions, Provider
-from onnx_asr.resolver import Resolver
+from onnx_asr.resolver import Resolver, _ResolverOptions
 from onnx_asr.vad import Vad
 
 AsrNames = Literal[
@@ -65,34 +65,25 @@ VadTypeNames = Literal["pyannote"]
 """Supported VAD model types."""
 
 
-class _ResolverOptions(TypedDict, total=False):
-    """Keyword options forwarded to the model resolver."""
-
-    repo_id: str | None
-    revision: str | None
-    subfolder: str | None
-    offline: bool | None
-
-
-def create_asr_resolver(
-    model: str | None = None, local_dir: str | Path | None = None, **kwargs: Unpack[_ResolverOptions]
-) -> Resolver[AsrTypes]:
+def create_asr_resolver(model: str | None = None, **kwargs: Unpack[_ResolverOptions]) -> Resolver[AsrTypes]:
     """Create resolver for ASR models."""
-    return Resolver(ASR_MODELS, model, local_dir, **kwargs)
+    if model is not None:
+        return Resolver.from_model(model, ASR_MODELS, **kwargs)
+    return Resolver(ASR_MODELS, **kwargs)
 
 
-def create_vad_resolver(
-    model: str | None = None, local_dir: str | Path | None = None, **kwargs: Unpack[_ResolverOptions]
-) -> Resolver[VadTypes]:
+def create_vad_resolver(model: str | None = None, **kwargs: Unpack[_ResolverOptions]) -> Resolver[VadTypes]:
     """Create resolver for VAD models."""
-    return Resolver(VAD_MODELS, model, local_dir, **kwargs)
+    if model is not None:
+        return Resolver.from_model(model, VAD_MODELS, **kwargs)
+    return Resolver(VAD_MODELS, **kwargs)
 
 
-def create_se_resolver(
-    model: str | None = None, local_dir: str | Path | None = None, **kwargs: Unpack[_ResolverOptions]
-) -> Resolver[WespeakerEmbeddings]:
+def create_se_resolver(model: str | None = None, **kwargs: Unpack[_ResolverOptions]) -> Resolver[WespeakerEmbeddings]:
     """Create resolver for SE models."""
-    return Resolver(WESPEAKER, model, local_dir, **kwargs)
+    if model is not None:
+        return Resolver.from_model(model, WESPEAKER, **kwargs)
+    return Resolver(WESPEAKER, **kwargs)
 
 
 def load_model(
@@ -177,7 +168,7 @@ def load_model(
         resampler_config=resampler_config,
     )
 
-    resolver = create_asr_resolver(model, path, repo_id=repo_id, revision=revision, subfolder=subfolder)
+    resolver = create_asr_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
     return model_manager.create_asr(resolver, quantization=quantization, config=asr_config)
 
 
@@ -220,7 +211,7 @@ def load_vad(
 
     """
     model_manager = manager.Manager(sess_options, providers, provider_options)
-    resolver = create_vad_resolver(model, path, repo_id=repo_id, revision=revision, subfolder=subfolder)
+    resolver = create_vad_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
     return model_manager.create_vad(
         resolver,
         quantization=quantization,

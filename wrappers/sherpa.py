@@ -36,7 +36,9 @@ class SherpaASR:
         **kwargs: Any,
     ):
         """Create wrapper."""
-        resolver = Resolver(ModelSpec(SherpaASR, _sherpa_file_patterns), repo_id, local_dir, offline=offline)
+        resolver = Resolver(
+            ModelSpec(SherpaASR, _sherpa_file_patterns), repo_id=repo_id, local_dir=local_dir, offline=offline
+        )
         model_files = resolver.resolve_model(quantization=quantization)
 
         self._recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
