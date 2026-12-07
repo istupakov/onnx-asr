@@ -116,7 +116,7 @@ Pass a language code such as `"ru"` or `"en"` to `recognize(..., language=...)`.
     print(model.recognize("test.wav", language="ru-en"))
     ```
 
-API reference: [recognize][onnx_asr.adapters.AsrAdapter.recognize]
+API reference: [recognize][onnx_asr.adapters.AsrAdapter.recognize], [RecognizeOptions][onnx_asr.adapters.RecognizeOptions]
 
 ## Quantized models
 
@@ -142,7 +142,8 @@ model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3").with_timestamps()
 print(model.recognize("test1.wav"))
 ```
 
-API reference: [onnx_asr.load_model][], [with_timestamps][onnx_asr.adapters.SegmentResultsAsrAdapter.with_timestamps], [recognize][onnx_asr.adapters.TimestampedResultsAsrAdapter.recognize], [TimestampedResult][onnx_asr.asr.TimestampedResult]
+API reference: [onnx_asr.load_model][], [with_timestamps][onnx_asr.adapters.TextResultsAsrAdapter.with_timestamps],
+[recognize][onnx_asr.adapters.TimestampedResultsAsrAdapter.recognize], [TimestampedResult][onnx_asr.asr.TimestampedResult]
 
 ## TensorRT
 
@@ -250,7 +251,8 @@ def recognize(audio):
         return None
 
     sample_rate, waveform = audio
-    waveform = waveform / 2**15
+    waveform = waveform.astype("float32")
+    waveform /= 2**15
     return model.recognize(waveform, sample_rate=sample_rate, channel="mean")
 
 
@@ -293,6 +295,8 @@ model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", "downloads/parakeet-v3"
 
 If the directory already exists, `load_model` uses it as a local model directory instead.
 
+API reference: [onnx_asr.load_model][]
+
 ## Model revisions
 
 Use `revision` to select a Hugging Face branch, tag, or full commit hash.
@@ -309,6 +313,8 @@ Use a full commit hash to pin a specific version of the model files.
 `revision` also works with `load_vad`.
 It is ignored when loading existing local files.
 
+API reference: [onnx_asr.load_model][], [onnx_asr.load_vad][]
+
 ## Load a custom ONNX model from Hugging Face
 
 Load the Canary 180M Flash model from Hugging Face [repo](https://huggingface.co/istupakov/canary-180m-flash-onnx) and recognize the WAV file:
@@ -317,6 +323,23 @@ Load the Canary 180M Flash model from Hugging Face [repo](https://huggingface.co
 import onnx_asr
 
 model = onnx_asr.load_model("istupakov/canary-180m-flash-onnx")
+print(model.recognize("test.wav"))
+```
+
+API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize]
+
+
+### Override the model repository with `repo_id`
+
+Use `repo_id` to load a supported model from a different Hugging Face repository. The repository must
+contain the files expected by that model.
+
+For example, load GigaAM v4 E2E RNN-T from [Sh1man/gigaam-v4-onnx](https://huggingface.co/Sh1man/gigaam-v4-onnx):
+
+```py
+import onnx_asr
+
+model = onnx_asr.load_model("gigaam-v4-e2e-rnnt", repo_id="Sh1man/gigaam-v4-onnx")
 print(model.recognize("test.wav"))
 ```
 

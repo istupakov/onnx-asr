@@ -2,6 +2,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, get_args
+from unittest.mock import Mock
 
 import huggingface_hub
 import pytest
@@ -80,7 +81,7 @@ def test_model_names(model: AsrNames) -> None:
 
 @pytest.mark.parametrize("model", get_args(AsrNames))
 def test_model_names_with_path(model: AsrNames, tmp_path: Path) -> None:
-    resolver = create_asr_resolver(model, tmp_path)
+    resolver = create_asr_resolver(model, local_dir=tmp_path)
     assert issubclass(resolver.model_type, BaseAsr)
     assert resolver.offline
     assert resolver.local_dir == tmp_path
@@ -96,7 +97,7 @@ def test_model_names_with_path(model: AsrNames, tmp_path: Path) -> None:
     ],
 )
 def test_model_repos_with_path(model: str, tmp_path: Path, expected_type: type[Asr]) -> None:
-    resolver = create_asr_resolver(model, tmp_path)
+    resolver = create_asr_resolver(model, local_dir=tmp_path)
     assert resolver.model_type == expected_type
     assert resolver.offline
     assert resolver.local_dir == tmp_path
@@ -105,7 +106,7 @@ def test_model_repos_with_path(model: str, tmp_path: Path, expected_type: type[A
 
 @pytest.mark.parametrize("model", get_args(AsrTypeNames))
 def test_model_types(model: AsrTypeNames, tmp_path: Path) -> None:
-    resolver = create_asr_resolver(model, tmp_path)
+    resolver = create_asr_resolver(model, local_dir=tmp_path)
     assert issubclass(resolver.model_type, BaseAsr)
     assert resolver.offline
     assert resolver.local_dir == tmp_path
@@ -113,7 +114,7 @@ def test_model_types(model: AsrTypeNames, tmp_path: Path) -> None:
 
 
 def test_custom_model_type() -> None:
-    resolver = Resolver(ASR_MODELS["kaldi-rnnt"], "alphacep/vosk-model-ru")
+    resolver = Resolver.from_model("alphacep/vosk-model-ru", ASR_MODELS["kaldi-rnnt"])
     assert resolver.model_type == KaldiTransducer
     assert not resolver.offline
     assert resolver.local_dir is None
@@ -129,7 +130,7 @@ def test_custom_model_type_with_path(tmp_path: Path) -> None:
 
 
 def test_vad_with_path(tmp_path: Path) -> None:
-    resolver = create_vad_resolver("silero", tmp_path)
+    resolver = create_vad_resolver("silero", local_dir=tmp_path)
     assert issubclass(resolver.model_type, BaseVad)
     assert resolver.offline
     assert resolver.local_dir == tmp_path
@@ -138,7 +139,7 @@ def test_vad_with_path(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("model", get_args(VadTypeNames))
 def test_vad_types(model: VadTypeNames, tmp_path: Path) -> None:
-    resolver = create_vad_resolver(model, tmp_path)
+    resolver = create_vad_resolver(model, local_dir=tmp_path)
     assert issubclass(resolver.model_type, BaseVad)
     assert resolver.offline
     assert resolver.local_dir == tmp_path
@@ -166,7 +167,7 @@ def test_se_with_path(tmp_path: Path) -> None:
 
 def test_model_not_supported_error(tmp_path: Path) -> None:
     with pytest.raises(ModelNotSupportedError):
-        create_asr_resolver("xxx", tmp_path)
+        create_asr_resolver("xxx", local_dir=tmp_path)
 
     with pytest.raises(ModelNotSupportedError):
         create_asr_resolver("owner/unknown", repo_id="me/export")
@@ -181,33 +182,33 @@ def test_no_model_name_or_path_specified_error(model: AsrTypeNames) -> None:
 @pytest.mark.parametrize("model", get_args(AsrTypeNames))
 def test_missing_model_and_nonexistent_local_dir_error(model: AsrTypeNames, tmp_path: Path) -> None:
     with pytest.raises(NoModelNameOrPathSpecifiedError):
-        create_asr_resolver(model, Path(tmp_path, "model"))
+        create_asr_resolver(model, local_dir=Path(tmp_path, "model"))
 
 
 @pytest.mark.parametrize("model", get_args(AsrTypeNames))
 def test_local_dir_is_file_error(model: AsrTypeNames, tmp_path: Path) -> None:
     Path(tmp_path, "model").write_text("test")
     with pytest.raises(ModelPathNotDirectoryError):
-        create_asr_resolver(model, Path(tmp_path, "model"))
+        create_asr_resolver(model, local_dir=Path(tmp_path, "model"))
 
 
 @pytest.mark.parametrize("subfolder", ["..", "../export", "export/../model", "/export"])
 def test_invalid_subfolder(tmp_path: Path, subfolder: str) -> None:
     with pytest.raises(ValueError, match="Subfolder must be a relative path"):
-        create_asr_resolver("nemo-conformer-tdt", tmp_path, subfolder=subfolder)
+        create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, subfolder=subfolder)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows path semantics")
 @pytest.mark.parametrize("subfolder", [r"\export", "C:export", "C:/export", r"\\server\share\export"])
 def test_invalid_windows_subfolder(tmp_path: Path, subfolder: str) -> None:
     with pytest.raises(ValueError, match="Subfolder must be a relative path"):
-        create_asr_resolver("nemo-conformer-tdt", tmp_path, subfolder=subfolder)
+        create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, subfolder=subfolder)
 
 
 @pytest.mark.parametrize("subfolder", ["**/exports/**", "exports/**/variants/**/int8"])
 def test_subfolder_rejects_multiple_recursive_components(tmp_path: Path, subfolder: str) -> None:
     with pytest.raises(ValueError, match="At most one"):
-        create_asr_resolver("nemo-conformer-tdt", tmp_path, subfolder=subfolder)
+        create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, subfolder=subfolder)
 
 
 @pytest.mark.parametrize(
@@ -231,7 +232,7 @@ def test_subfolder_rejects_multiple_recursive_components(tmp_path: Path, subfold
 def test_invalid_model_type_in_config_error(tmp_path: Path, config_json: str) -> None:
     Path(tmp_path, "config.json").write_text(config_json)
     with pytest.raises(InvalidModelTypeInConfigError):
-        create_asr_resolver("onnx-community/whisper-tiny", tmp_path)
+        create_asr_resolver("onnx-community/whisper-tiny", local_dir=tmp_path)
 
 
 # Local model resolution.
@@ -255,7 +256,7 @@ def test_config_selects_complete_export(tmp_path: Path, subfolder: str | None, d
     config_path = model_dir / "config.json"
     config_path.write_text('{"model_type": "nemo-conformer-tdt"}')
     write_files(tmp_path / "other", NEMO_FILES)
-    resolver = create_asr_resolver("example/model", tmp_path, subfolder=subfolder, revision="release")
+    resolver = create_asr_resolver("example/model", local_dir=tmp_path, subfolder=subfolder, revision="release")
     assert resolver.offline
     assert resolver.model_type is NemoConformerTdt
     assert resolver.resolve_config() == config_path
@@ -281,7 +282,7 @@ def test_kaldi_file_layout(tmp_path: Path, model: str, graph_dir: str, subfolder
             "vocab": "lang/tokens.txt",
         },
     )
-    resolver = create_asr_resolver(model, tmp_path, subfolder=subfolder)
+    resolver = create_asr_resolver(model, local_dir=tmp_path, subfolder=subfolder)
     assert resolver.resolve_model(quantization="int8") == expected
 
 
@@ -298,7 +299,7 @@ def test_whisper_file_layout(tmp_path: Path, subfolder: str) -> None:
         },
     )
     expected["config"].write_text('{"model_type": "whisper"}')
-    resolver = create_asr_resolver("onnx-community/whisper-tiny", tmp_path, subfolder=subfolder)
+    resolver = create_asr_resolver("onnx-community/whisper-tiny", local_dir=tmp_path, subfolder=subfolder)
     assert resolver.resolve_model(quantization="int8") == expected
 
 
@@ -306,7 +307,7 @@ def test_whisper_file_layout(tmp_path: Path, subfolder: str) -> None:
 def test_pyannote_file_layout(tmp_path: Path, subfolder: str) -> None:
     expected = write_files(tmp_path / subfolder, {"model": "onnx/model.int8.onnx", "config": "config.json"})
     expected["config"].write_text('{"model_type": "pyannote"}')
-    resolver = create_vad_resolver("onnx-community/pyannote-segmentation-3.0", tmp_path, subfolder=subfolder)
+    resolver = create_vad_resolver("onnx-community/pyannote-segmentation-3.0", local_dir=tmp_path, subfolder=subfolder)
     assert resolver.resolve_model(quantization="int8") == expected
 
 
@@ -321,12 +322,12 @@ def test_custom_model_without_config(tmp_path: Path, subfolder: str) -> None:
 def test_without_huggingface_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     expected = write_files(tmp_path, NEMO_FILES)
     monkeypatch.setitem(sys.modules, "huggingface_hub", None)
-    resolver = create_asr_resolver("nemo-conformer-tdt", tmp_path)
+    resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path)
     assert resolver.offline
     assert resolver.resolve_model(quantization="int8") == expected
 
     with pytest.raises(NoModelNameOrPathSpecifiedError):
-        create_asr_resolver("nemo-conformer-tdt", tmp_path, offline=False)
+        create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, offline=False)
 
     config_path = tmp_path / "config.json"
     config_path.write_text('{"model_type": "nemo-conformer-tdt"}')
@@ -344,13 +345,13 @@ def test_without_huggingface_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_missing_config_for_model_type_detection(tmp_path: Path) -> None:
     with pytest.raises(ModelFileNotFoundError):
-        create_asr_resolver("onnx-community/whisper-tiny", tmp_path)
+        create_asr_resolver("onnx-community/whisper-tiny", local_dir=tmp_path)
 
 
 @pytest.mark.parametrize("subfolder", ["*", "**"])
 def test_glob_requires_config(tmp_path: Path, subfolder: str) -> None:
     write_files(tmp_path / "first", NEMO_FILES)
-    resolver = create_asr_resolver("nemo-conformer-tdt", tmp_path, subfolder=subfolder)
+    resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, subfolder=subfolder)
     with pytest.raises(ModelFileNotFoundError):
         resolver.resolve_model(quantization="int8")
 
@@ -359,7 +360,7 @@ def test_glob_requires_config(tmp_path: Path, subfolder: str) -> None:
 def test_glob_requires_unique_config(tmp_path: Path, subfolder: str) -> None:
     for directory in ("first", "second"):
         write_files(tmp_path / directory, {"config": "config.json"})
-    resolver = create_asr_resolver("nemo-conformer-tdt", tmp_path, subfolder=subfolder)
+    resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, subfolder=subfolder)
     with pytest.raises(MoreThanOneModelFileFoundError):
         resolver.resolve_model(quantization="int8")
 
@@ -367,7 +368,7 @@ def test_glob_requires_unique_config(tmp_path: Path, subfolder: str) -> None:
 def test_missing_vocabulary_does_not_fall_back_to_root(tmp_path: Path) -> None:
     expected = write_files(tmp_path / "export", NEMO_FILES)
     expected["vocab"].rename(tmp_path / "vocab.txt")
-    resolver = create_asr_resolver("nemo-conformer-tdt", tmp_path, subfolder="export")
+    resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, subfolder="export")
     with pytest.raises(ModelFileNotFoundError):
         resolver.resolve_model(quantization="int8")
 
@@ -382,7 +383,7 @@ def test_model_file_pattern_ambiguity(tmp_path: Path, suffix: str) -> None:
             tmp_path / directory,
             {"encoder": f"onnx/encoder_model.int8.{suffix}", "decoder": f"onnx/decoder_model_merged.int8.{suffix}"},
         )
-    resolver = create_asr_resolver("whisper", tmp_path)
+    resolver = create_asr_resolver("whisper", local_dir=tmp_path)
     with pytest.raises(MoreThanOneModelFileFoundError):
         resolver.resolve_model(quantization="int8")
 
@@ -401,7 +402,7 @@ def test_file_search_ignores_directories(tmp_path: Path, pattern: str, filename:
 def test_onnx_preferred_over_ort(tmp_path: Path) -> None:
     expected = write_files(tmp_path, NEMO_FILES)
     write_files(tmp_path, {"encoder": "encoder-model.int8.ort", "decoder_joint": "decoder_joint-model.int8.ort"})
-    resolver = create_asr_resolver("nemo-conformer-tdt", tmp_path)
+    resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path)
     assert resolver.resolve_model(quantization="int8") == expected
 
 
@@ -411,7 +412,7 @@ def test_subfolder_ort_fallback(tmp_path: Path) -> None:
         path = expected[key]
         path.rename(path.with_suffix(".ort"))
         expected[key] = path.with_suffix(".ort")
-    resolver = create_asr_resolver("nemo-conformer-tdt", tmp_path, subfolder="export")
+    resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, subfolder="export")
     assert resolver.resolve_model(quantization="int8") == expected
 
 
@@ -498,7 +499,7 @@ def test_recursive_download_patterns(
     }
 
     mock_snapshot_download(tmp_path, monkeypatch, repo_files)
-    resolver = Resolver(spec, "example/model", subfolder="exports/**/int8")
+    resolver = Resolver(spec, repo_id="example/model", subfolder="exports/**/int8")
     assert resolver.resolve_model() == {key: tmp_path / file for key, file in repo_files.items()}
 
 
@@ -535,7 +536,7 @@ def test_download_rejects_multiple_recursive_components(monkeypatch: pytest.Monk
         pytest.fail("Invalid patterns must be rejected before downloading")
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
-    resolver = Resolver(spec, "example/model", offline=True)
+    resolver = Resolver(spec, repo_id="example/model", offline=True)
     with pytest.raises(ValueError, match="At most one"):
         resolver.resolve_model()
 
@@ -578,15 +579,17 @@ def test_public_parameters_reach_resolver(
 ) -> None:
     models: list[object] = []
 
-    def create_resolver(*args: object, **kwargs: Any) -> None:
-        models.append(args[1])
+    def create_resolver(model: str | None, **kwargs: Any) -> None:
+        models.append(model)
         assert kwargs["repo_id"] == "example/model"
         assert kwargs["subfolder"] == "export"
         assert kwargs["revision"] == "release"
         msg = "resolver reached"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr("onnx_asr.loader.Resolver", create_resolver)
+    resolver = Mock(side_effect=lambda _specs, **kwargs: create_resolver(None, **kwargs))
+    resolver.from_model.side_effect = lambda model, _specs, **kwargs: create_resolver(model, **kwargs)
+    monkeypatch.setattr("onnx_asr.loader.Resolver", resolver)
     with pytest.raises(RuntimeError, match="resolver reached"):
         load_function(repo_id="example/model", subfolder="export", revision="release")
     with pytest.raises(RuntimeError, match="resolver reached"):

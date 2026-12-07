@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from glob import has_magic
 from pathlib import Path
-from typing import Generic, TypeVar
+from typing import Generic, Self, TypedDict, TypeVar, Unpack
 
 from onnx_asr.utils import (
     InvalidModelTypeInConfigError,
@@ -18,6 +18,16 @@ from onnx_asr.utils import (
 
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
+
+
+class _ResolverOptions(TypedDict, total=False):
+    """Keyword options forwarded to the resolver."""
+
+    local_dir: str | Path | None
+    repo_id: str | None
+    revision: str | None
+    subfolder: str | None
+    offline: bool | None
 
 
 @dataclass(frozen=True)
@@ -52,9 +62,8 @@ class Resolver(Generic[T]):
     def __init__(
         self,
         models: ModelSpec[T] | Mapping[str, ModelSpec[T]],
-        model: str | None = None,
-        local_dir: str | Path | None = None,
         *,
+        local_dir: str | Path | None = None,
         repo_id: str | None = None,
         revision: str | None = None,
         subfolder: str | None = None,
@@ -65,8 +74,6 @@ class Resolver(Generic[T]):
         Args:
             models: A fixed model specification or a mapping of names to specifications.
                 When inferring from the source, use `model_type` from `config.json` as the lookup key.
-            model: Model name, Hub repository ID (when `repo_id` is omitted), or local
-                directory starting with `./` (instead of `local_dir`).
             local_dir: Local model directory or download destination.
             repo_id: Explicit Hub repository ID, overriding any specification default.
             revision: Hub branch, tag, or commit.
@@ -77,23 +84,10 @@ class Resolver(Generic[T]):
                 directory already exists.
 
         """
-        if isinstance(models, ModelSpec):
-            model_spec, model_specs = models, None
-        else:
+        if isinstance(models, Mapping):
             model_spec, model_specs = None, models
-
-        if model is not None:
-            model_spec = model_specs.get(model) if model_specs is not None else model_spec
-
-            if model.startswith("./"):
-                if local_dir is not None:
-                    msg = "Specify the local directory either in 'model' or via 'path' ('local_dir'), not both."
-                    raise ValueError(msg)
-                local_dir = model
-            elif "/" in model and repo_id is None:
-                repo_id = model
-            elif model_specs is None or model_spec is None:
-                raise ModelNotSupportedError(model)
+        else:
+            model_spec, model_specs = models, None
 
         default_repo_id = model_spec.repo_id if model_spec is not None else None
         self.repo_id = repo_id if repo_id is not None else default_repo_id
@@ -117,6 +111,30 @@ class Resolver(Generic[T]):
         else:
             assert model_specs is not None
             self.model_spec = self._resolve_model_spec(model_specs)
+
+    @classmethod
+    def from_model(
+        cls,
+        model: str,
+        models: ModelSpec[T] | Mapping[str, ModelSpec[T]],
+        **kwargs: Unpack[_ResolverOptions],
+    ) -> Self:
+        """Create a resolver from a model name, Hub repository ID, or local path.
+
+        A Hub ID replaces an omitted `repo_id`. A path starting with `./` is used instead of `local_dir`.
+        """
+        model_spec = models.get(model) if isinstance(models, Mapping) else None
+        if model.startswith("./"):
+            if kwargs.get("local_dir") is not None:
+                msg = "Specify the local directory either in 'model' or via 'path' ('local_dir'), not both."
+                raise ValueError(msg)
+            kwargs["local_dir"] = model
+        elif "/" in model and kwargs.get("repo_id") is None:
+            kwargs["repo_id"] = model
+        elif model_spec is None:
+            raise ModelNotSupportedError(model)
+
+        return cls(model_spec or models, **kwargs)
 
     @staticmethod
     def _validate_subfolder(subfolder: str | None) -> Path:

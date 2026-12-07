@@ -8,9 +8,10 @@ import onnxruntime as rt
 Provider: TypeAlias = Literal[
     "CPUExecutionProvider",
     "CUDAExecutionProvider",
-    "CoreMLExecutionProvider",
     "TensorrtExecutionProvider",
     "NvTensorRTRTXExecutionProvider",
+    "CoreMLExecutionProvider",
+    "MLXExecutionProvider",
     "DmlExecutionProvider",
     "WebGpuExecutionProvider",
 ]
