@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import TypeAlias
 
+from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc, GigaamV4E2eCtc
 from onnx_asr.models.gigaam_vad import GigaamVad
 from onnx_asr.models.kaldi import KaldiTransducer
@@ -29,7 +30,7 @@ AsrTypes: TypeAlias = (
     | WhisperHf
     | WhisperOrt
 )
-VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad | MarbleNetVad
+VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad | MarbleNetVad | FireRedVad
 
 
 def _file_patterns(onnx_stems: Mapping[str, str], **other_files: str) -> Callable[[str | None], Mapping[str, str]]:
@@ -179,6 +180,7 @@ ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
 _SILERO_VAD = ModelSpec(SileroVad, _file_patterns({"model": "silero_vad"}), repo_id="istupakov/silero-vad-onnx")
 
 VAD_MODELS: Mapping[str, ModelSpec[VadTypes]] = {
+    "firered-vad": ModelSpec(FireRedVad, _file_patterns({"model": "model"}), repo_id="istupakov/firered-vad-onnx"),
     "nemo-marblenet-vad": ModelSpec(
         MarbleNetVad, _file_patterns({"model": "model"}), repo_id="istupakov/marblenet-vad-onnx"
     ),
