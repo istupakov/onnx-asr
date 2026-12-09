@@ -89,6 +89,7 @@ class AsrAdapter(ABC, Generic[R]):
         *,
         sample_rate: SampleRates = 16_000,
         channel: int | Literal["mean"] | None = None,
+        batch_size: None = None,
         **kwargs: Unpack[RecognizeOptions],
     ) -> R: ...
 
@@ -99,8 +100,20 @@ class AsrAdapter(ABC, Generic[R]):
         *,
         sample_rate: SampleRates = 16_000,
         channel: int | Literal["mean"] | None = None,
+        batch_size: None = None,
         **kwargs: Unpack[RecognizeOptions],
     ) -> list[R]: ...
+
+    @overload
+    def recognize(
+        self,
+        waveform: list[str | Path | npt.NDArray[np.float32]],
+        *,
+        sample_rate: SampleRates = 16_000,
+        channel: int | Literal["mean"] | None = None,
+        batch_size: int,
+        **kwargs: Unpack[RecognizeOptions],
+    ) -> Iterator[R]: ...
 
     def recognize(
         self,
@@ -108,37 +121,46 @@ class AsrAdapter(ABC, Generic[R]):
         *,
         sample_rate: SampleRates = 16_000,
         channel: int | Literal["mean"] | None = None,
+        batch_size: int | None = None,
         **kwargs: Unpack[RecognizeOptions],
-    ) -> R | list[R]:
-        """Recognize speech (single or batch).
+    ) -> R | list[R] | Iterator[R]:
+        """Recognize speech in one or more recordings.
 
         Args:
-            waveform: Path to wav file (only PCM_U8, PCM_16, PCM_24 and PCM_32 formats are supported)
-                      or NumPy array with PCM waveform.
-                      A list of file paths or NumPy arrays for batch recognition are also supported.
-            sample_rate: Sample rate for NumPy arrays in waveform.
-            channel: Channel selector for multi-channel audio.
+            waveform: A PCM WAV path, a float32 NumPy waveform, or a list of these.
+            sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
+            channel: Channel index, "mean" to average channels, or None to require mono audio.
+            batch_size: For list input, a positive limit on recordings per ASR batch.
             **kwargs: ASR options.
 
         Returns:
-            Speech recognition results (single or list for batch recognition).
+            A result for one recording, or results in input order for a list of recordings.
+            For list input, returns a list if batch_size is None and an iterator otherwise.
 
         Raises:
-            utils.AudioLoadingError: Audio loading error (onnx-asr specific).
+            TypeError: A batch size was supplied for a single recording.
+            ValueError: The batch size is not positive.
+            utils.AudioLoadingError: An audio input is invalid.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
-            FileNotFoundError: File not found error.
-            wave.Error: WAV file reading error.
-            OSError: Other IO errors.
+            FileNotFoundError: A WAV file does not exist.
+            wave.Error: A WAV file cannot be decoded by the WAV reader.
+            OSError: Another I/O error occurs.
 
         """
-        if isinstance(waveform, list) and not waveform:
-            return []
+        if batch_size is not None and not isinstance(waveform, list):
+            msg = "batch_size can only be used with a list of recordings."
+            raise TypeError(msg)
 
-        result = self._recognize_batch(*self.resampler(*read_wav_files(waveform, sample_rate, channel)), **kwargs)
+        batches = read_wav_files(waveform, sample_rate, channel, batch_size=batch_size)
 
-        if isinstance(waveform, list):
-            return list(result)
-        return next(result)
+        def recognize_batches() -> Iterator[R]:
+            for batch in batches:
+                yield from self._recognize_batch(*self.resampler(*batch), **kwargs)
+
+        results = recognize_batches()
+        if batch_size is not None:
+            return results
+        return list(results) if isinstance(waveform, list) else next(results)
 
 
 class TimestampedResultsAsrAdapter(AsrAdapter[TimestampedResult]):
@@ -247,29 +269,30 @@ class SeAdapter:
         sample_rate: SampleRates = 16_000,
         channel: int | Literal["mean"] | None = None,
     ) -> npt.NDArray[np.float32]:
-        """Compute speaker embedding (single or batch).
+        """Compute a speaker embedding for each recording.
 
         Args:
-            waveform: Path to wav file (only PCM_U8, PCM_16, PCM_24 and PCM_32 formats are supported)
-                      or NumPy array with PCM waveform.
-                      A list of file paths or NumPy arrays for batch recognition are also supported.
-            sample_rate: Sample rate for NumPy arrays in waveform.
-            channel: Channel selector for multi-channel audio.
+            waveform: A PCM WAV path, a float32 NumPy waveform, or a list of these.
+            sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
+            channel: Channel index, "mean" to average channels, or None to require mono audio.
 
         Returns:
-            speaker embedding results.
+            A one-dimensional embedding for one recording, or a two-dimensional array with one row per
+            recording in input order for a nonempty list. An empty list returns a zero-dimensional array containing NaN.
 
         Raises:
-            utils.AudioLoadingError: Audio loading error (onnx-asr specific).
-            FileNotFoundError: File not found error.
-            wave.Error: WAV file reading error.
-            OSError: Other IO errors.
+            utils.AudioLoadingError: An audio input is invalid.
+            FileNotFoundError: A WAV file does not exist.
+            wave.Error: A WAV file cannot be decoded by the WAV reader.
+            OSError: Another I/O error occurs.
 
         """
         if isinstance(waveform, list) and not waveform:
             return np.array(None, dtype=np.float32)
 
-        result = self.se.embedding(*self.resampler(*read_wav_files(waveform, sample_rate, channel)))
+        results = (
+            self.se.embedding(*self.resampler(*batch)) for batch in read_wav_files(waveform, sample_rate, channel)
+        )
         if isinstance(waveform, list):
-            return result
-        return result.squeeze(0)
+            return np.concatenate(list(results), axis=0)
+        return next(results).squeeze(0)

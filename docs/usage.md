@@ -73,6 +73,15 @@ model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
 print(model.recognize(["test1.wav", "test2.wav", "test3.wav", "test4.wav"]))
 ```
 
+Pass a positive `batch_size` to get an iterator instead of a list. As you consume it, audio is
+loaded, resampled, and recognized in batches of at most `batch_size` recordings. Results follow
+the input order. A batch also ends when the input sample rate changes, even when `batch_size` is omitted.
+
+```py
+for text in model.recognize(["test1.wav", "test2.wav", "test3.wav", "test4.wav"], batch_size=2):
+    print(text)
+```
+
 API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize]
 
 ## Language selection

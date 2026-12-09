@@ -1,8 +1,10 @@
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
 import onnxruntime
 import pytest
+import soundfile as sf
 
 import onnx_asr
 import onnx_asr.utils
@@ -93,6 +95,66 @@ def test_recognize_batch(model: TextResultsAsrAdapter) -> None:
     result = model.recognize([waveform1, waveform2])
     assert isinstance(result, list)
     assert all(isinstance(item, str) for item in result)
+
+
+def test_recognize_batch_size() -> None:
+    asr = Mock()
+    asr.recognize_batch.side_effect = lambda rows, _lengths, **_kwargs: (
+        TimestampedResult(str(int(row[0]))) for row in rows
+    )
+    resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
+    adapter = TextResultsAsrAdapter(asr, resampler)
+
+    assert next(adapter.recognize([], batch_size=2), None) is None
+    with pytest.raises(ValueError, match="The number of recordings per batch must be positive"):
+        adapter.recognize([], batch_size=0)
+    resampler.assert_not_called()
+
+    results = adapter.recognize([np.full(8 + i, i, dtype=np.float32) for i in range(5)], batch_size=2, language="en")
+    resampler.assert_not_called()
+    asr.recognize_batch.assert_not_called()
+    assert next(results) == "0"
+    resampler.assert_called_once()
+    asr.recognize_batch.assert_called_once()
+    assert list(results) == ["1", "2", "3", "4"]
+    assert [call.args[0].shape for call in resampler.call_args_list] == [(2, 9), (2, 11), (1, 12)]
+    assert [call.args[1].tolist() for call in asr.recognize_batch.call_args_list] == [[8, 9], [10, 11], [12]]
+    assert all(call.kwargs == {"language": "en"} for call in asr.recognize_batch.call_args_list)
+
+
+def test_recognize_batch_size_defers_loading_errors(tmp_path: Path) -> None:
+    audio = np.zeros(16, dtype=np.float32)
+    path = tmp_path / "later.wav"
+
+    asr = Mock()
+    asr.recognize_batch.return_value = iter([TimestampedResult("first")])
+    resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
+    adapter = TextResultsAsrAdapter(asr, resampler)
+
+    results = adapter.recognize([audio, path], batch_size=1)
+    assert next(results) == "first"
+    with pytest.raises(FileNotFoundError):
+        next(results)
+    resampler.assert_called_once()
+    asr.recognize_batch.assert_called_once()
+
+
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_recognize_splits_on_sample_rate_change(tmp_path: Path, batch_size: int | None) -> None:
+    audio = np.zeros(32, dtype=np.float32)
+    path = tmp_path / "8k.wav"
+    sf.write(path, np.full(16, 0.5, dtype=np.float32), 8_000)
+    asr = Mock()
+    asr.recognize_batch.side_effect = lambda rows, _lengths: (TimestampedResult(str(float(row[0]))) for row in rows)
+    resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
+    adapter = TextResultsAsrAdapter(asr, resampler)
+
+    if batch_size is None:
+        results = adapter.recognize([audio, path, audio])
+    else:
+        results = list(adapter.recognize([audio, path, audio], batch_size=batch_size))
+    assert results == ["0.0", "0.5", "0.0"]
+    assert [call.args[2] for call in resampler.call_args_list] == [16_000, 8_000, 16_000]
 
 
 @pytest.mark.parametrize("use_conv_preprocessors", [False, True])
