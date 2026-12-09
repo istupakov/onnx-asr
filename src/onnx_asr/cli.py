@@ -35,10 +35,10 @@ def run(args: argparse.Namespace) -> None:
     model = onnx_asr.load_model(args.model, args.model_path, quantization=args.quantization)
     if args.vad:
         vad = onnx_asr.load_vad(args.vad)
-        for segment in model.with_vad(vad, batch_size=1).recognize(args.filename, language=args.lang):
-            for res in segment:
-                print(f"[{res.start:5.1f}, {res.end:5.1f}]: {res.text}")  # noqa: T201
-            print()  # noqa: T201
+        multiple_files = len(args.filename) > 1
+        for index, res in model.with_vad(vad).recognize(args.filename, batch_size=1, language=args.lang):
+            prefix = f"{args.filename[index]}: " if multiple_files else ""
+            print(f"{prefix}[{res.start:5.1f}, {res.end:5.1f}]: {res.text}", flush=True)  # noqa: T201
     else:
         for text in model.recognize(args.filename, language=args.lang):
             print(text)  # noqa: T201

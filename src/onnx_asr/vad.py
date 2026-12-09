@@ -1,128 +1,284 @@
-"""Base VAD classes."""
+"""Streaming, batched voice activity detection."""
 
 from abc import abstractmethod
-from collections.abc import Iterator
-from dataclasses import dataclass
-from itertools import chain, islice
-from typing import Literal, Protocol
+from collections.abc import Iterable, Iterator
+from typing import Literal, NamedTuple, Protocol, TypedDict, Unpack
 
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import Asr, TimestampedResult
-from onnx_asr.utils import pad_list
+
+class SegmentationOptions(TypedDict, total=False):
+    """Options for speech segmentation."""
+
+    threshold: float
+    """Speech detection threshold (default: 0.5)."""
+    neg_threshold: float
+    """Non-speech threshold (default: max(threshold - 0.15, 0.01))."""
+    min_speech_duration_ms: float
+    """Minimum unpadded speech duration in milliseconds (default: 250)."""
+    max_speech_duration_s: float
+    """Maximum padded speech duration in seconds (default: 20)."""
+    min_silence_duration_ms: float
+    """Silence required to end speech in milliseconds (default: 100)."""
+    speech_pad_ms: float
+    """Padding on each side in milliseconds (default: 30)."""
 
 
-@dataclass
-class SegmentResult:
-    """Segment recognition result."""
+class AudioChunk(NamedTuple):
+    """Audio chunk batch with valid sample counts.
 
-    start: float
-    """Segment start time."""
-    end: float
-    """Segment end time."""
-    text: str
-    """Segment recognized text."""
+    A length shorter than the chunk width ends that recording; subsequent
+    lengths for that row must be zero. Samples after each valid length are
+    ignored. Rows cannot be replaced or resumed.
+    """
+
+    waveforms: npt.NDArray[np.float32]
+    """Audio samples with shape (batch, samples)."""
+    lengths: npt.NDArray[np.int64]
+    """Valid sample counts with shape (batch,)."""
 
 
-@dataclass
-class TimestampedSegmentResult(TimestampedResult, SegmentResult):
-    """Timestamped segment recognition result."""
+class AudioStream(Iterator[AudioChunk]):
+    """Batched audio stream.
+
+    Iteration updates cumulative ``lengths`` and ``ended`` flags.
+    Exhaustion ends all recordings. Use a separate stream for each VAD call.
+    """
+
+    def __init__(self, chunks: Iterable[AudioChunk], *, batch_size: int):
+        """Create audio stream.
+
+        Args:
+            chunks: Successive audio chunk batches.
+            batch_size: Number of recordings in each batch.
+
+        """
+        self._chunks = iter(chunks)
+        self.lengths = np.zeros(batch_size, dtype=np.int64)
+        self.ended = np.zeros(batch_size, dtype=np.bool_)
+
+    def __next__(self) -> AudioChunk:
+        """Read a chunk and update recording lengths and completion flags."""
+        chunk = next(self._chunks, None)
+        if chunk is None:
+            self.ended[:] = True
+            raise StopIteration
+        self.lengths += chunk.lengths
+        self.ended = chunk.lengths < chunk.waveforms.shape[1]
+        return chunk
+
+    def windows(self, window_size: int, hop_size: int) -> Iterator[tuple[int, npt.NDArray[np.float32]]]:
+        """Assemble model windows, padding incomplete tails with zeros.
+
+        An overlap-only remainder does not create an extra window.
+        Windows are views; consume them before advancing the iterator.
+        """
+        buffer = np.empty((len(self.lengths), window_size), dtype=np.float32)
+        overlap = window_size - hop_size
+        start = filled = last_end = 0
+        for audio, lengths in self:
+            width = int(lengths.max())
+            position = 0
+            while position < width:
+                size = min(window_size - filled, width - position)
+                for row, length in enumerate(np.clip(lengths - position, 0, size)):
+                    buffer[row, filled : filled + length] = audio[row, position : position + length]
+                    buffer[row, filled + length : filled + size] = 0
+                filled += size
+                position += size
+                if filled == window_size:
+                    yield start, buffer
+                    last_end = start + window_size
+                    start += hop_size
+                    buffer[:, :overlap] = buffer[:, hop_size:]
+                    filled = overlap
+        if int(self.lengths.max()) > last_end:
+            buffer[:, filled:] = 0
+            yield start, buffer
+
+
+class DetectedSpan(NamedTuple):
+    """Final speech interval [start_sample, end_sample) from the start of one batch row."""
+
+    batch_index: int
+    start_sample: int
+    end_sample: int
 
 
 class Vad(Protocol):
-    """VAD protocol."""
+    """VAD consuming successive chunks of a fixed batch of recordings."""
 
-    def recognize_batch(
+    supported_sample_rates: tuple[Literal[8_000, 16_000], ...] = (16_000,)
+    """Accepted model rates, preferred rate first."""
+
+    @abstractmethod
+    def segment(
         self,
-        asr: Asr,
-        waveforms: npt.NDArray[np.float32],
-        waveforms_len: npt.NDArray[np.int64],
+        stream: AudioStream,
         sample_rate: Literal[8_000, 16_000],
-        asr_kwargs: dict[str, object | None],
-        batch_size: int = 8,
-        **kwargs: float,
-    ) -> Iterator[Iterator[TimestampedSegmentResult]]:
-        """Segment and recognize waveforms batch."""
+        **kwargs: Unpack[SegmentationOptions],
+    ) -> Iterator[DetectedSpan]:
+        """Segment audio stream.
+
+        Spans are ordered within a recording; recordings may interleave.
+        Windowed models may require seconds of lookahead.
+        """
         ...
 
 
-class BaseVad(Vad):
-    """Base VAD class."""
+class _ProbabilityChunk(NamedTuple):
+    """Speech probabilities [batch, frames] on an absolute sample grid."""
 
-    INF = 10**15
+    start_sample: int
+    step_samples: int
+    probabilities: npt.NDArray[np.float32]
+    lengths: npt.NDArray[np.int64] | None = None
+    finished: npt.NDArray[np.bool_] | None = None
 
-    def _merge_segments(
+
+class _Segmenter:
+    """Incremental Silero-style hysteresis, pause-aware splitting and padding."""
+
+    def __init__(
         self,
-        segments: Iterator[tuple[int, int]],
-        waveform_len: int,
         sample_rate: int,
         *,
+        threshold: float = 0.5,
+        neg_threshold: float | None = None,
         min_speech_duration_ms: float = 250,
         max_speech_duration_s: float = 20,
         min_silence_duration_ms: float = 100,
         speech_pad_ms: float = 30,
-        **kwargs: float,
-    ) -> Iterator[tuple[int, int]]:
-        speech_pad = int(speech_pad_ms * sample_rate // 1000)
-        min_speech_duration = int(min_speech_duration_ms * sample_rate // 1000) - 2 * speech_pad
-        max_speech_duration = int(max_speech_duration_s * sample_rate) - 2 * speech_pad
-        min_silence_duration = int(min_silence_duration_ms * sample_rate // 1000) + 2 * speech_pad
+    ):
+        self.threshold = threshold
+        self.neg_threshold = max(threshold - 0.15, 0.01) if neg_threshold is None else neg_threshold
+        self.pad = speech_pad_ms * sample_rate / 1000
+        self.min_speech = min_speech_duration_ms * sample_rate / 1000
+        self.min_silence = min_silence_duration_ms * sample_rate / 1000
+        self.max_speech = max_speech_duration_s * sample_rate - 2 * self.pad
+        self.min_split_silence = 98 * sample_rate / 1000
+        self.start: int | None = None
+        self.silence_start: int | None = None
+        self.best_pause: tuple[int, int] | None = None
+        self.pending: tuple[int, int] | None = None
+        self.last_end = 0
+        self.finished = False
 
-        cur_start, cur_end = -self.INF, -self.INF
-        for start, end in chain(segments, ((waveform_len, waveform_len), (self.INF, self.INF))):
-            if start - cur_end < min_silence_duration and end - cur_start < max_speech_duration:
-                cur_end = end
-            else:
-                if cur_start < waveform_len and cur_end > cur_start and cur_end - cur_start > min_speech_duration:
-                    yield max(cur_start - speech_pad, 0), min(cur_end + speech_pad, waveform_len)
-                while end - start > max_speech_duration:
-                    yield max(start - speech_pad, 0), start + max_speech_duration + speech_pad
-                    start += max_speech_duration
-                cur_start, cur_end = start, end
+    def _accept(self, start: int, end: int) -> list[tuple[int, int]]:
+        result = []
+        padded_start = int(max(self.last_end, start - self.pad))
+        if self.pending is not None:
+            previous_start, previous_end = self.pending
+            gap = start - previous_end
+            end_pad = min(self.pad, gap // 2)
+            self.last_end = int(previous_end + end_pad)
+            result.append((previous_start, self.last_end))
+            padded_start = int(start - end_pad)
+        self.pending = padded_start, end
+        return result
+
+    def _drain(self, sample: int) -> list[tuple[int, int]]:
+        if self.pending is None:
+            return []
+        start, end = self.pending
+        padding = self.pad
+        if self.start is not None and self.start < end + 2 * self.pad:
+            # Once the next speech has passed the minimum duration, its
+            # existence is certain; no need to wait for that speech to end.
+            speech_end = self.silence_start if self.silence_start is not None else sample
+            if speech_end - self.start <= self.min_speech:
+                return []
+            padding = min(padding, (self.start - end) // 2)
+        elif sample < end + 2 * self.pad:
+            return []
+        self.pending = None
+        self.last_end = int(end + padding)
+        return [(start, self.last_end)]
+
+    def _split(self, probability: float, sample: int, step: int) -> list[tuple[int, int]]:
+        if self.start is None or sample - self.start <= self.max_speech - step:
+            return []
+        if self.best_pause is None:
+            end = sample
+            next_start = None if self.silence_start is not None or probability < self.neg_threshold else sample
+        else:
+            end, next_start = self.best_pause
+        self.silence_start = None
+        result = self._accept(self.start, end)
+        self.start = next_start
+        self.best_pause = None
+        return result
+
+    def process(self, probability: float, sample: int, step: int) -> list[tuple[int, int]]:
+        if probability >= self.threshold:
+            if self.silence_start is not None:
+                duration = sample - self.silence_start
+                if duration > self.min_split_silence and (
+                    self.best_pause is None or duration > self.best_pause[1] - self.best_pause[0]
+                ):
+                    self.best_pause = self.silence_start, sample
+                self.silence_start = None
+            if self.start is None:
+                self.start = sample
+        result = self._split(probability, sample, step)
+        if self.start is not None and probability < self.neg_threshold:
+            if self.silence_start is None:
+                self.silence_start = sample
+            if sample - self.silence_start >= self.min_silence:
+                if self.silence_start - self.start > self.min_speech:
+                    result.extend(self._accept(self.start, self.silence_start))
+                self.start = self.silence_start = self.best_pause = None
+        result.extend(self._drain(sample))
+        return result
+
+    def finish(self, length: int) -> list[tuple[int, int]]:
+        """Close this row once, after its last probability has been processed."""
+        self.finished = True
+        result = []
+        if self.start is not None and length - self.start > self.min_speech:
+            result.extend(self._accept(self.start, length))
+        if self.pending is not None:
+            start, end = self.pending
+            result.append((start, int(min(length, end + self.pad))))
+        return result
+
+
+class BaseVad(Vad):
+    """Shared streaming segmentation; models only produce speech probabilities."""
 
     @abstractmethod
-    def segment_batch(
-        self,
-        waveforms: npt.NDArray[np.float32],
-        waveforms_len: npt.NDArray[np.int64],
-        sample_rate: Literal[8_000, 16_000],
-        **kwargs: float,
-    ) -> Iterator[Iterator[tuple[int, int]]]:
-        """Segment waveforms batch."""
-        ...
+    def _iter_probabilities(
+        self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
+    ) -> Iterator[_ProbabilityChunk]: ...
 
-    def recognize_batch(
+    def segment(
         self,
-        asr: Asr,
-        waveforms: npt.NDArray[np.float32],
-        waveforms_len: npt.NDArray[np.int64],
+        stream: AudioStream,
         sample_rate: Literal[8_000, 16_000],
-        asr_kwargs: dict[str, object | None],
-        batch_size: int = 8,
-        **kwargs: float,
-    ) -> Iterator[Iterator[TimestampedSegmentResult]]:
-        """Segment and recognize waveforms batch."""
-
-        def recognize(
-            waveform: npt.NDArray[np.float32], segment: Iterator[tuple[int, int]]
-        ) -> Iterator[TimestampedSegmentResult]:
-            while batch := tuple(islice(segment, int(batch_size))):
+        **kwargs: Unpack[SegmentationOptions],
+    ) -> Iterator[DetectedSpan]:
+        """Segment audio stream using shared postprocessing."""
+        segmenters = [_Segmenter(sample_rate, **kwargs) for _ in stream.lengths]
+        for start, step, probabilities, lengths, finished in self._iter_probabilities(stream, sample_rate):
+            for index, segmenter in enumerate(segmenters):
+                if segmenter.finished:
+                    continue
+                length = int(stream.lengths[index])
+                count = None if lengths is None else lengths[index]
+                for sample, probability in zip(range(start, length, step), probabilities[index, :count], strict=False):
+                    yield from (
+                        DetectedSpan(index, begin, end)
+                        for begin, end in segmenter.process(float(probability), sample, step)
+                    )
+                if finished is None:
+                    done = stream.ended[index] and start + probabilities.shape[1] * step >= length
+                else:
+                    done = finished[index]
+                if done:
+                    yield from (DetectedSpan(index, begin, end) for begin, end in segmenter.finish(length))
+        for index, segmenter in enumerate(segmenters):
+            if not segmenter.finished:
                 yield from (
-                    TimestampedSegmentResult(
-                        start / sample_rate,
-                        end / sample_rate,
-                        res.text,
-                        res.timestamps,
-                        res.tokens,
-                        res.logprobs,
-                        res.end_timestamps,
-                    )
-                    for res, (start, end) in zip(
-                        asr.recognize_batch(*pad_list([waveform[start:end] for start, end in batch]), **asr_kwargs),
-                        batch,
-                        strict=True,
-                    )
+                    DetectedSpan(index, begin, end) for begin, end in segmenter.finish(int(stream.lengths[index]))
                 )
-
-        return map(recognize, waveforms, self.segment_batch(waveforms, waveforms_len, sample_rate, **kwargs))

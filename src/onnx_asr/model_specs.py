@@ -174,8 +174,11 @@ ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     ),
 }
 
+_SILERO_VAD = ModelSpec(SileroVad, _file_patterns({"model": "silero_vad"}), repo_id="istupakov/silero-vad-onnx")
+
 VAD_MODELS: Mapping[str, ModelSpec[VadTypes]] = {
-    "silero": ModelSpec(SileroVad, _file_patterns({"model": "silero_vad"}), repo_id="istupakov/silero-vad-onnx"),
+    "silero": _SILERO_VAD,
+    "silero-vad": _SILERO_VAD,
     "pyannote": ModelSpec(PyAnnoteVad, _file_patterns({"model": "**/model"})),
 }
 

@@ -23,11 +23,9 @@
 -----
 ::: onnx_asr.adapters
 
+::: onnx_asr.vad.SegmentationOptions
+
 ::: onnx_asr.asr.TimestampedResult
-
-::: onnx_asr.vad.SegmentResult
-
-::: onnx_asr.vad.TimestampedSegmentResult
 
 ::: onnx_asr.utils.SampleRates
 

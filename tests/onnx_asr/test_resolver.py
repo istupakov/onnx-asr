@@ -21,7 +21,7 @@ from onnx_asr.loader import (
     load_model,
     load_vad,
 )
-from onnx_asr.model_specs import ASR_MODELS
+from onnx_asr.model_specs import ASR_MODELS, VAD_MODELS
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerTdt
 from onnx_asr.models.tone import TOneCtc
@@ -129,8 +129,9 @@ def test_custom_model_type_with_path(tmp_path: Path) -> None:
     assert resolver.repo_id is None
 
 
-def test_vad_with_path(tmp_path: Path) -> None:
-    resolver = create_vad_resolver("silero", local_dir=tmp_path)
+@pytest.mark.parametrize("model", [name for name, spec in VAD_MODELS.items() if spec.repo_id is not None])
+def test_vad_with_path(model: str, tmp_path: Path) -> None:
+    resolver = create_vad_resolver(model, local_dir=tmp_path)
     assert issubclass(resolver.model_type, BaseVad)
     assert resolver.offline
     assert resolver.local_dir == tmp_path
@@ -594,7 +595,7 @@ def test_public_parameters_reach_resolver(
         load_function(repo_id="example/model", subfolder="export", revision="release")
     with pytest.raises(RuntimeError, match="resolver reached"):
         load_function(model=None, repo_id="example/model", subfolder="export", revision="release")
-    assert models == ["silero" if load_function is load_vad else None, None]
+    assert models == ["silero-vad" if load_function is load_vad else None, None]
 
 
 # Integration tests using Hugging Face repositories or cache.

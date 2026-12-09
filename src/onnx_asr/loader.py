@@ -8,12 +8,11 @@ from typing import Any, Literal, Unpack
 import onnxruntime as rt
 
 from onnx_asr import manager
-from onnx_asr.adapters import TextResultsAsrAdapter
+from onnx_asr.adapters import TextResultsAsrAdapter, VadAdapter
 from onnx_asr.model_specs import ASR_MODELS, VAD_MODELS, WESPEAKER, AsrTypes, VadTypes
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.onnx import OnnxSessionOptions, Provider
 from onnx_asr.resolver import Resolver, _ResolverOptions
-from onnx_asr.vad import Vad
 
 AsrNames = Literal[
     "gigaam-v2-ctc",
@@ -58,7 +57,11 @@ AsrTypeNames = Literal[
 ]
 """Supported ASR model types."""
 
-VadNames = Literal["silero", "onnx-community/pyannote-segmentation-3.0"]
+VadNames = Literal[
+    "silero",
+    "silero-vad",
+    "onnx-community/pyannote-segmentation-3.0",
+]
 """Supported VAD model names (can be automatically downloaded from the Hugging Face)."""
 
 VadTypeNames = Literal["pyannote"]
@@ -173,7 +176,7 @@ def load_model(
 
 
 def load_vad(
-    model: str | VadNames | VadTypeNames | None = "silero",
+    model: str | VadNames | VadTypeNames | None = "silero-vad",
     path: str | Path | None = None,
     *,
     repo_id: str | None = None,
@@ -184,13 +187,15 @@ def load_vad(
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
     vad_config: OnnxSessionOptions | None = None,
-) -> Vad:
+    preprocessor_config: manager.PreprocessorRuntimeConfig | None = None,
+    resampler_config: OnnxSessionOptions | None = None,
+) -> VadAdapter:
     """Load VAD model.
 
     Args:
         model: Model name, model type, Hugging Face repository ID, or local directory
             starting with `./`. In the last case, the type is read from `config.json`.
-            Defaults to `silero`. Pass `None` to read the type from `config.json`.
+            Defaults to `silero-vad`. Pass `None` to read the type from `config.json`.
         path: Local model directory or download destination. Omit when `model` is a local path.
         repo_id: Explicit Hugging Face repository ID.
         revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
@@ -202,6 +207,8 @@ def load_vad(
         providers: Optional providers for onnxruntime.
         provider_options: Options corresponding to the explicit providers list. Ignored without providers.
         vad_config: VAD ONNX config.
+        preprocessor_config: Preprocessor ONNX and concurrency config.
+        resampler_config: Resampler ONNX config.
 
     Returns:
         Loaded VAD model.
@@ -210,7 +217,13 @@ def load_vad(
         utils.ModelLoadingError: Model loading error (onnx-asr specific).
 
     """
-    model_manager = manager.Manager(sess_options, providers, provider_options)
+    model_manager = manager.Manager(
+        sess_options,
+        providers,
+        provider_options,
+        preprocessor_config=preprocessor_config,
+        resampler_config=resampler_config,
+    )
     resolver = create_vad_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
     return model_manager.create_vad(
         resolver,
