@@ -63,6 +63,7 @@ VadNames = Literal[
     "gigaam-vad",
     "nemo-marblenet-vad",
     "firered-vad",
+    "ten-vad",
     "onnx-community/pyannote-segmentation-3.0",
 ]
 """Supported VAD model names (can be automatically downloaded from the Hugging Face)."""

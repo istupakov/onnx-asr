@@ -12,6 +12,7 @@ from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 from onnx_asr.models.pyannote import PyAnnoteVad
 from onnx_asr.models.silero import SileroVad
+from onnx_asr.models.ten import TenVad
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wav2vec2 import Wav2Vec2Ctc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
@@ -30,7 +31,7 @@ AsrTypes: TypeAlias = (
     | WhisperHf
     | WhisperOrt
 )
-VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad | MarbleNetVad | FireRedVad
+VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad | MarbleNetVad | FireRedVad | TenVad
 
 
 def _file_patterns(onnx_stems: Mapping[str, str], **other_files: str) -> Callable[[str | None], Mapping[str, str]]:
@@ -180,6 +181,7 @@ ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
 _SILERO_VAD = ModelSpec(SileroVad, _file_patterns({"model": "silero_vad"}), repo_id="istupakov/silero-vad-onnx")
 
 VAD_MODELS: Mapping[str, ModelSpec[VadTypes]] = {
+    "ten-vad": ModelSpec(TenVad, _file_patterns({"model": "model"}), repo_id="istupakov/ten-vad-onnx"),
     "firered-vad": ModelSpec(FireRedVad, _file_patterns({"model": "model"}), repo_id="istupakov/firered-vad-onnx"),
     "nemo-marblenet-vad": ModelSpec(
         MarbleNetVad, _file_patterns({"model": "model"}), repo_id="istupakov/marblenet-vad-onnx"

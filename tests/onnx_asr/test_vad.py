@@ -185,6 +185,7 @@ def model() -> TextResultsAsrAdapter:
         "gigaam-vad",
         "nemo-marblenet-vad",
         "firered-vad",
+        "ten-vad",
     ],
 )
 def vad(request: pytest.FixtureRequest) -> VadAdapter:
