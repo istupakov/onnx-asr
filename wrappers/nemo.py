@@ -73,6 +73,47 @@ class NemoASR:
                 f.write(f"{token} {i}\n")
 
 
+class MarbleNetVad(torch.nn.Module):
+    """Export the frame classifier without disabling convolution masks."""
+
+    def __init__(self, model: nemo_asr.models.EncDecFrameClassificationModel):
+        """Wrap an evaluated NeMo frame classification model."""
+        super().__init__()
+        self.encoder = model.encoder
+        self.decoder = model.decoder
+
+    def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
+        """Compute frame logits from mel features."""
+        encoded, _ = self.encoder(audio_signal=features, length=lengths)
+        return self.decoder(encoded.transpose(1, 2))
+
+    @torch.no_grad()
+    def export(self, path: str | Path) -> None:
+        """Export dynamic batch and time dimensions, preserving padding masks."""
+        path = Path(path)
+        path.mkdir(parents=True, exist_ok=True)
+        self.cpu().eval()
+        features = torch.randn(2, 80, 1000)
+        lengths = torch.tensor([1000, 800])
+        self(features, lengths)
+        torch.onnx.export(
+            self,
+            (features, lengths),
+            path / "model.onnx",
+            input_names=["features", "lengths"],
+            output_names=["logits"],
+            dynamic_axes={
+                "features": {0: "batch", 2: "frames"},
+                "lengths": {0: "batch"},
+                "logits": {0: "batch", 1: "frames_out"},
+            },
+            opset_version=17,
+            dynamo=False,
+        )
+        with (path / "config.json").open("w") as f:
+            json.dump({"model_type": "nemo-marblenet-vad"}, f, indent=4)
+
+
 class _CanaryEncoder(torch.nn.Module):
     def __init__(self, model: nemo_asr.models.EncDecMultiTaskModel):
         super().__init__()
