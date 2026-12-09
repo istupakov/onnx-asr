@@ -67,6 +67,8 @@ def test_model(model_path: Path) -> None:
     onnx.checker.check_model(model_path, full_check=True)
     model = onnx.load_model(model_path)
     assert model_path.stat().st_size < 200_000
+    if model_path.stem.endswith("_conv"):
+        assert not any(node.op_type in {"Sin", "Cos"} for node in model.graph.node)
     assert [value.name for value in model.graph.input] == ["waveforms", "waveforms_lens"]
     output_names = (
         ["resampled", "resampled_lens"] if model_path.stem.startswith("resample_") else ["features", "features_lens"]

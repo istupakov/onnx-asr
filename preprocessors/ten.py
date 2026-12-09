@@ -11,7 +11,7 @@ from onnxscript import opset17 as op
 
 from preprocessors import onnx_asr_opset
 from preprocessors.fbanks import ten_melscale_fbanks
-from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
+from preprocessors.stft import conv_power_spectrogram, fourier_coefficients, stft_conv_weights
 
 sample_rate = 16_000
 n_fft = 1024
@@ -28,6 +28,7 @@ conv_window = window.astype(np.float64)
 
 def create_preprocessor(*, conv: bool = False) -> OnnxFunction[..., Any]:
     """Create a TEN VAD log-Mel feature extractor."""
+    coefficients = fourier_coefficients(n_fft)
 
     @no_type_check
     @script(
@@ -46,7 +47,7 @@ def create_preprocessor(*, conv: bool = False) -> OnnxFunction[..., Any]:
         waveforms = waveforms - preemph * op.Pad(waveforms, pads=[0, 1, 0, -1])
         waveforms = op.Pad(waveforms, pads=op.Constant(value=[0, win_length - hop_length, 0, 0]))
         if conv:
-            conv_weights = stft_conv_weights(conv_window, n_fft, 0.0, remove_dc_offset=False)
+            conv_weights = stft_conv_weights(conv_window, coefficients, 0.0, remove_dc_offset=False)
             spectrogram = conv_power_spectrogram(waveforms, conv_weights, strides=[hop_length])
         else:
             waveforms = op.Pad(waveforms, pads=op.Constant(value=[0, 0, 0, n_fft - win_length]))
