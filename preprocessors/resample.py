@@ -1,8 +1,9 @@
 """Resampling preprocessors."""
 
 import math
+from typing import Any, no_type_check
 
-from onnxscript import FLOAT, INT64, script
+from onnxscript import FLOAT, INT64, OnnxFunction, script
 from onnxscript import opset17 as op
 
 from preprocessors import onnx_asr_opset
@@ -11,6 +12,7 @@ lowpass_filter_width: float = 6.0
 rolloff: float = 0.99
 
 
+@no_type_check
 @script(onnx_asr_opset)
 def sinc_resample_kernel(orig_freq: FLOAT, new_freq: FLOAT):
     base_freq = op.Min(orig_freq, new_freq) * rolloff
@@ -28,7 +30,8 @@ def sinc_resample_kernel(orig_freq: FLOAT, new_freq: FLOAT):
     return op.Unsqueeze(kernels, axes=[1, 2])
 
 
-def create_resampler(orig_freq, new_freq):
+def create_resampler(orig_freq: int, new_freq: int) -> OnnxFunction[..., Any]:
+    """Create an ONNX graph that resamples between two sample rates."""
     gcd = math.gcd(orig_freq, new_freq)
     orig_freq //= gcd
     new_freq //= gcd
@@ -37,6 +40,7 @@ def create_resampler(orig_freq, new_freq):
     pads = (0, width, 0, width + orig_freq)
     strides = (1, orig_freq)
 
+    @no_type_check
     @script(onnx_asr_opset, doc_string=f"Resampling waveform from {orig_freq * gcd} Hz to {new_freq * gcd} Hz")
     def ResamplePreprocessor(
         waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
@@ -54,4 +58,5 @@ def create_resampler(orig_freq, new_freq):
         )
         return resampled, resampled_lens
 
+    assert isinstance(ResamplePreprocessor, OnnxFunction)
     return ResamplePreprocessor

@@ -17,7 +17,7 @@ from preprocessors.fbanks import _linspace
         (0, 8000, 1),
     ],
 )
-def test_linspace_matches_torch(start, stop, num):
+def test_linspace_matches_torch(start: float, stop: float, num: int) -> None:
     actual = _linspace(start, stop, num)
     expected = torch.linspace(start, stop, num, dtype=torch.float32).numpy()
 

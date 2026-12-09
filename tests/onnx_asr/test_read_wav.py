@@ -85,7 +85,7 @@ def test_read_wav_files_wrong_date_type_error() -> None:
     data = rng.integers(-100, 100, (16_000, 2), dtype=np.int16)
 
     with pytest.raises(WrongDataTypeError):
-        read_wav_files([data], 16_000)  # type: ignore
+        read_wav_files([data], 16_000)  # type: ignore[list-item]
 
 
 def test_read_wav_files_mono_error_file(tmp_path: Path) -> None:

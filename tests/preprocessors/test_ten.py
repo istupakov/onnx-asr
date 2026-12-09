@@ -1,15 +1,18 @@
 import numpy as np
+import numpy.typing as npt
 import pytest
 import torch
 
+from onnx_asr.asr import Preprocessor
 from onnx_asr.preprocessors.numpy_preprocessor import TenPreprocessorNumpy
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 from onnx_asr.utils import pad_list
 from preprocessors import ten
 
 
-def preprocessor_origin(waveforms, lens):
-    # Match the causal FIFO in TEN's stft.cc and the features in aed.cc.
+def preprocessor_origin(
+    waveforms: npt.NDArray[np.float32], lens: npt.NDArray[np.int64]
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
     results = []
     for waveform, length in zip(waveforms, lens, strict=True):
         if length == 0:
@@ -43,7 +46,7 @@ def preprocessor_origin(waveforms, lens):
     scope="module",
     params=["numpy", "onnx_func", "onnx_model", "onnx_model_mt", "onnx_func_conv", "onnx_model_conv"],
 )
-def preprocessor(request):
+def preprocessor(request: pytest.FixtureRequest) -> Preprocessor:
     match request.param:
         case "numpy":
             return TenPreprocessorNumpy("ten")
@@ -57,9 +60,13 @@ def preprocessor(request):
             return ten.create_preprocessor(conv=True)
         case "onnx_model_conv":
             return OnnxPreprocessor("ten_conv", {})
+    raise ValueError(request.param)
 
 
-def test_ten_preprocessor(preprocessor, waveforms):
+def test_ten_preprocessor(
+    preprocessor: Preprocessor,
+    waveforms: list[npt.NDArray[np.float32]],
+) -> None:
     audio, lengths = pad_list(waveforms)
     expected, expected_lens = preprocessor_origin(audio, lengths)
     actual, actual_lens = preprocessor(audio, lengths)
@@ -70,7 +77,9 @@ def test_ten_preprocessor(preprocessor, waveforms):
     np.testing.assert_allclose(actual, expected, atol=1e-4, rtol=1e-4)
 
 
-def test_ten_preprocessor_partial_hops(preprocessor):
+def test_ten_preprocessor_partial_hops(
+    preprocessor: Preprocessor,
+) -> None:
     rng = np.random.default_rng(42)
     lengths = np.array([0, 1, 255, 256, 257, 767, 768, 769], dtype=np.int64)
     audio = rng.normal(0, 0.1, (len(lengths), int(lengths.max()))).astype(np.float32)
