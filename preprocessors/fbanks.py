@@ -1,6 +1,6 @@
 """Filterbank generation for Mel spectrograms."""
 
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -35,7 +35,7 @@ def _hz_to_mel(freq: float | _FloatArray, mel_scale: Literal["htk", "kaldi", "sl
 
 def _mel_to_hz(mels: _FloatArray, mel_scale: Literal["htk", "slaney"]) -> _FloatArray:
     if mel_scale == "htk":
-        return 700 * (np.pow(10.0, mels / 2595.0) - 1.0)
+        return cast("_FloatArray", 700 * (np.pow(10.0, mels / 2595.0) - 1.0))
     return np.where(mels < 15, 200 * mels / 3.0, 1000 * np.pow(6.4, ((mels - 15) / 27.0)))
 
 
@@ -48,6 +48,7 @@ def melscale_fbanks(
     norm: Literal["slaney"] | None = None,
     mel_scale: Literal["htk", "slaney", "kaldi"] = "htk",
 ) -> npt.NDArray[np.float32]:
+    """Create triangular Mel filters for a linear-frequency spectrogram."""
     if f_max <= 0.0:
         f_max += sample_rate / 2
 
@@ -55,7 +56,7 @@ def melscale_fbanks(
     m_min = _hz_to_mel(f_min, mel_scale=mel_scale)
     m_max = _hz_to_mel(f_max, mel_scale=mel_scale)
 
-    m_pts = _linspace(float(m_min), float(m_max), n_mels + 2)
+    m_pts: _FloatArray = _linspace(float(m_min), float(m_max), n_mels + 2)
     if mel_scale == "kaldi":
         mel = np.asarray(_hz_to_mel(all_freqs, mel_scale=mel_scale))
     else:
