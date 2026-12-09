@@ -32,7 +32,7 @@ class OnnxSessionOptions(TypedDict, total=False):
 class TensorRtOptions:
     """Options for onnxruntime TensorRT providers."""
 
-    profile_min_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 50}
+    profile_min_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 10}
     """Minimal value for model input shapes."""
     profile_max_shapes: ClassVar[dict[str, int]] = {"batch": 4, "waveform_len_ms": 30_000}
     """Maximal value for model input shapes."""

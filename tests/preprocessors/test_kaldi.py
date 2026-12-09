@@ -19,6 +19,7 @@ def pad_features(arrays):
 def preprocessor_origin(
     waveforms,
     lens,
+    *,
     snip_edges=kaldi.snip_edges,
     remove_dc_offset=kaldi.remove_dc_offset,
     high_freq=kaldi.high_freq,
@@ -46,15 +47,13 @@ def preprocessor_origin(
 def preprocessor_torch(
     waveforms,
     lens,
+    *,
     snip_edges=kaldi.snip_edges,
     remove_dc_offset=kaldi.remove_dc_offset,
     high_freq=kaldi.high_freq,
     window_type="povey",
 ):
     results = []
-    if not remove_dc_offset:
-        waveforms -= waveforms.mean(axis=-1, keepdims=True)
-
     for waveform, len in zip(waveforms, lens, strict=True):
         results.append(
             torchaudio.compliance.kaldi.fbank(
@@ -72,7 +71,9 @@ def preprocessor_torch(
     return pad_features(results)
 
 
-@pytest.fixture(scope="module", params=["torch", "numpy", "onnx_func"])
+@pytest.fixture(
+    scope="module", params=["torch", "numpy", "onnx_func", "onnx_model", "onnx_func_conv", "onnx_model_conv"]
+)
 def preprocessor(request):
     match request.param:
         case "torch":
@@ -80,29 +81,19 @@ def preprocessor(request):
         case "numpy":
             return KaldiPreprocessorNumpy("kaldi")
         case "onnx_func":
-            return kaldi.KaldiPreprocessor
-
-
-@pytest.fixture(
-    scope="module", params=["torch", "onnx_func", "onnx_model", "onnx_model_mt", "onnx_func_conv", "onnx_model_conv"]
-)
-def preprocessor_fast(request):
-    match request.param:
-        case "torch":
-            return lambda waveforms, lens: preprocessor_torch(waveforms, lens, remove_dc_offset=False)
-        case "onnx_func":
-            return kaldi.KaldiPreprocessorFast
+            return kaldi.create_preprocessor("kaldi")
         case "onnx_model":
             return OnnxPreprocessor("kaldi", {})
-        case "onnx_model_mt":
-            return ConcurrentPreprocessor(OnnxPreprocessor("kaldi", {}), 2)
         case "onnx_func_conv":
-            return kaldi.KaldiPreprocessorFastConv
+            return kaldi.create_preprocessor("kaldi", conv=True)
         case "onnx_model_conv":
             return OnnxPreprocessor("kaldi_conv", {})
 
 
-@pytest.fixture(scope="module", params=["torch", "numpy", "onnx_func", "onnx_model", "onnx_model_mt"])
+@pytest.fixture(
+    scope="module",
+    params=["torch", "numpy", "onnx_func", "onnx_model", "onnx_model_mt", "onnx_func_conv", "onnx_model_conv"],
+)
 def preprocessor_wespeaker(request):
     match request.param:
         case "torch":
@@ -112,11 +103,15 @@ def preprocessor_wespeaker(request):
         case "numpy":
             return KaldiPreprocessorNumpy("wespeaker")
         case "onnx_func":
-            return kaldi.WespeakerPreprocessor
+            return kaldi.create_preprocessor("wespeaker")
         case "onnx_model":
             return OnnxPreprocessor("wespeaker", {})
         case "onnx_model_mt":
             return ConcurrentPreprocessor(OnnxPreprocessor("wespeaker", {}), 2)
+        case "onnx_func_conv":
+            return kaldi.create_preprocessor("wespeaker", conv=True)
+        case "onnx_model_conv":
+            return OnnxPreprocessor("wespeaker_conv", {})
 
 
 def test_kaldi_preprocessor(preprocessor, waveforms):
@@ -126,20 +121,7 @@ def test_kaldi_preprocessor(preprocessor, waveforms):
 
     assert actual.dtype == np.float32
     assert expected.shape[1] == max(expected_lens)
-    np.testing.assert_equal(actual_lens, expected_lens)
-    np.testing.assert_allclose(actual, expected, atol=1e-4, rtol=1e-4)
-
-
-def test_kaldi_preprocessor_fast(preprocessor_fast, waveforms):
-    waveforms, lens = pad_list(waveforms)
-    expected, expected_lens = preprocessor_origin(
-        waveforms - waveforms.mean(axis=-1, keepdims=True), lens, remove_dc_offset=False
-    )
-    actual, actual_lens = preprocessor_fast(waveforms, lens)
-
-    assert actual.dtype == np.float32
-    assert expected.shape[1] == max(expected_lens)
-    np.testing.assert_equal(actual_lens, expected_lens)
+    np.testing.assert_array_equal(actual_lens, expected_lens)
     np.testing.assert_allclose(actual, expected, atol=5e-4, rtol=1e-4)
 
 
@@ -150,5 +132,31 @@ def test_wespeaker_preprocessor(preprocessor_wespeaker, waveforms):
 
     assert actual.dtype == np.float32
     assert expected.shape[1] == max(expected_lens)
-    np.testing.assert_equal(actual_lens, expected_lens)
+    np.testing.assert_array_equal(actual_lens, expected_lens)
     np.testing.assert_allclose(actual, expected, atol=5e-4, rtol=5e-4)
+
+
+@pytest.mark.parametrize("name", ["kaldi", "wespeaker"])
+@pytest.mark.parametrize("conv", [False, True])
+def test_exact_fbank_dc_offset(name, conv):
+    rng = np.random.default_rng(42)
+    audio = rng.normal(0, 0.1, (2, 16000)).astype(np.float32)
+    audio += np.linspace(-0.9, 0.7, audio.shape[1], dtype=np.float32)
+    lengths = np.array([16000, 9001], dtype=np.int64)
+    audio[np.arange(audio.shape[1]) >= lengths[:, None]] = 0
+    expected, expected_lengths = preprocessor_origin(
+        audio,
+        lengths,
+        snip_edges=name != "kaldi",
+        high_freq=-400 if name == "kaldi" else 0,
+        window_type="hamming" if name == "wespeaker" else "povey",
+    )
+    processor = OnnxPreprocessor(name + ("_conv" if conv else ""), {"providers": ["CPUExecutionProvider"]})
+    actual, actual_lengths = processor(audio, lengths)
+    np.testing.assert_array_equal(actual_lengths, expected_lengths)
+    np.testing.assert_allclose(actual, expected, atol=1e-4, rtol=1e-4)
+
+    # A constant signal has zero energy after per-frame DC removal.
+    constant = np.full((1, 16000), 0.25, dtype=np.float32)
+    features, lens = processor(constant, np.array([16000], dtype=np.int64))
+    np.testing.assert_allclose(features[:, : lens[0]], np.log(np.finfo(np.float32).eps), atol=1e-5)

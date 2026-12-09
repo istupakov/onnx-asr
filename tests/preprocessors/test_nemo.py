@@ -82,13 +82,13 @@ def preprocessor(request, n_mels):
         case "numpy":
             return NemoPreprocessorNumpy(f"nemo{n_mels}")
         case "onnx_func":
-            return getattr(nemo, f"NemoPreprocessor{n_mels}")
+            return nemo.create_preprocessor(n_mels)
         case "onnx_model":
             return OnnxPreprocessor(f"nemo{n_mels}", {})
         case "onnx_model_mt":
             return ConcurrentPreprocessor(OnnxPreprocessor(f"nemo{n_mels}", {}), 2)
         case "onnx_func_conv":
-            return getattr(nemo, f"NemoPreprocessor{n_mels}Conv")
+            return nemo.create_preprocessor(n_mels, conv=True)
         case "onnx_model_conv":
             return OnnxPreprocessor(f"nemo{n_mels}_conv", {})
 
@@ -102,7 +102,7 @@ def test_nemo_preprocessor(preprocessor_origin, preprocessor, waveforms):
 
     assert actual.dtype == np.float32
     assert expected.shape[2] >= max(expected_lens)
-    np.testing.assert_equal(actual_lens, expected_lens.numpy())
+    np.testing.assert_array_equal(actual_lens, expected_lens.numpy())
     np.testing.assert_allclose(actual, expected.numpy(), atol=5e-4, rtol=1e-4)
 
 

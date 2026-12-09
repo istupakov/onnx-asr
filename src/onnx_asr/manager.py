@@ -12,17 +12,11 @@ from onnx_asr.asr import Asr, Preprocessor
 from onnx_asr.model_specs import AsrTypes, VadTypes
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, get_onnx_providers, update_onnx_providers
-from onnx_asr.preprocessors.numpy_preprocessor import (
-    GigaamPreprocessorNumpy,
-    KaldiPreprocessorNumpy,
-    NemoPreprocessorNumpy,
-    WhisperPreprocessorNumpy,
-)
+from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, IdentityPreprocessor, OnnxPreprocessor
 from onnx_asr.preprocessors.resampler import Resampler
 from onnx_asr.resolver import Resolver
 from onnx_asr.se import SpeakerEmbedding
-from onnx_asr.utils import ModelNotSupportedError
 from onnx_asr.vad import Vad
 
 _TROUBLESHOOTING_URL = "https://istupakov.github.io/onnx-asr/troubleshooting/"
@@ -134,17 +128,8 @@ class Manager:
             return IdentityPreprocessor()
 
         preprocessor: Preprocessor
-        if self.use_numpy_preprocessors or name == "wespeaker":
-            if name.startswith("gigaam"):
-                preprocessor = GigaamPreprocessorNumpy(name)
-            elif name in ("kaldi", "wespeaker"):
-                preprocessor = KaldiPreprocessorNumpy(name)
-            elif name.startswith("nemo"):
-                preprocessor = NemoPreprocessorNumpy(name)
-            elif name.startswith("whisper"):
-                preprocessor = WhisperPreprocessorNumpy(name)
-            else:
-                raise ModelNotSupportedError(name)
+        if self.use_numpy_preprocessors:
+            preprocessor = create_numpy_preprocessor(name)
         elif self.use_conv_preprocessors:
             preprocessor = OnnxPreprocessor(f"{name}_conv", self.preprocessor_config)
         else:
