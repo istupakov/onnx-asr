@@ -35,9 +35,12 @@ def models_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "gigaam_v4",
             "kaldi",
             "wespeaker",
+            "firered",
             "nemo64",
             "nemo80",
+            "nemo80_vad",
             "nemo128",
+            "ten",
             "whisper80",
             "whisper128",
         )
@@ -55,8 +58,8 @@ def model_path(models_dir: Path, request: pytest.FixtureRequest) -> Path:
 
 
 def test_build(models_dir: Path) -> None:
-    assert len(list(models_dir.glob("*.onnx"))) == 32
-    assert len(list(models_dir.glob("*_conv.onnx"))) == 9
+    assert len(list(models_dir.glob("*.onnx"))) == 38
+    assert len(list(models_dir.glob("*_conv.onnx"))) == 12
     assert len(list(models_dir.glob("*.npz"))) == 1
 
 
@@ -98,6 +101,7 @@ def test_fbanks(models_dir: Path) -> None:
             "nemo64",
             "nemo80",
             "nemo128",
+            "ten",
             "whisper80",
             "whisper128",
         }

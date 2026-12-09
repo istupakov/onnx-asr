@@ -52,8 +52,10 @@ def symmetric_pad(waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["ba
     return op.ScatterElements(waveforms, indices_to, op.GatherElements(waveforms, indices_from, axis=1), axis=1)
 
 
-def create_preprocessor(name: Literal["kaldi", "wespeaker"] = "kaldi", *, conv: bool = False) -> OnnxFunction[..., Any]:
-    """Create a Kaldi or WeSpeaker feature extractor."""
+def create_preprocessor(
+    name: Literal["kaldi", "wespeaker", "firered"] = "kaldi", *, conv: bool = False
+) -> OnnxFunction[..., Any]:
+    """Create a Kaldi, WeSpeaker or FireRed feature extractor."""
     window = wespeaker_window if name == "wespeaker" else povey_window
     window_first = float(window[0])
     spectrum = wespeaker_spectrum if name == "wespeaker" else povey_spectrum
@@ -61,6 +63,7 @@ def create_preprocessor(name: Literal["kaldi", "wespeaker"] = "kaldi", *, conv: 
     coefficient = np.array(preemphasis_coefficient, dtype=np.float64)
     mel_banks = kaldi_mel_banks if name == "kaldi" else wespeaker_mel_banks
     snip = snip_edges if name == "kaldi" else True
+    scale = 32768.0 if name == "firered" else 1.0
     length_offset = win_length if snip else -hop_length // 2
     frame_offset = 1 if snip else 0
 
@@ -74,6 +77,8 @@ def create_preprocessor(name: Literal["kaldi", "wespeaker"] = "kaldi", *, conv: 
     def KaldiPreprocessor(
         waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
     ) -> tuple[FLOAT["batch_size", "T", num_mel_bins], INT64["batch_size"]]:
+        if scale != 1.0:
+            waveforms = waveforms * scale
         if not snip:
             waveforms = symmetric_pad(waveforms, waveforms_lens)
         if dither != 0.0:

@@ -24,17 +24,20 @@ melscale_fbanks80 = melscale_fbanks(n_fft // 2 + 1, 0, sample_rate // 2, 80, sam
 melscale_fbanks128 = melscale_fbanks(n_fft // 2 + 1, 0, sample_rate // 2, 128, sample_rate, "slaney", "slaney")
 
 
-def create_preprocessor(n_mels: Literal[64, 80, 128], *, conv: bool = False) -> OnnxFunction[..., Any]:
-    """Create a NeMo ASR feature extractor."""
+def create_preprocessor(
+    n_mels: Literal[64, 80, 128], *, conv: bool = False, vad: bool = False
+) -> OnnxFunction[..., Any]:
+    """Create a NeMo ASR or VAD feature extractor."""
     filters = {64: melscale_fbanks64, 80: melscale_fbanks80, 128: melscale_fbanks128}[n_mels]
     window_length = win_length64 if n_mels == 64 else win_length
     window_pad = (n_fft - window_length) // 2
     window = np.pad(np.hanning(window_length), (window_pad, window_pad)).astype(np.float32).astype(np.float64)
+    description = "NeMo VAD" if vad else "NeMo ASR"
 
     @no_type_check
     @script(
         onnx_asr_opset,
-        doc_string="LogMelSpectrogram feature extractor for NeMo ASR "
+        doc_string=f"LogMelSpectrogram feature extractor for {description} "
         f"({n_mels} mel bins, {'Conv' if conv else 'STFT'})",
         default_opset=op,
     )
@@ -65,10 +68,16 @@ def create_preprocessor(n_mels: Literal[64, 80, 128], *, conv: bool = False) -> 
         frames = op.Squeeze(op.Shape(raw_features, start=2, end=3))
         lens_3d = op.Unsqueeze(features_lens, axes=[1, 2])
         mask = op.Range(0, frames, 1) < lens_3d
-        lens_3d = op.CastLike(lens_3d, raw_features)
-        mean = op.ReduceSum(op.Where(mask, raw_features, 0.0), axes=[-1], keepdims=1) / lens_3d
-        var = op.ReduceSumSquare(op.Where(mask, raw_features - mean, 0.0), axes=[-1], keepdims=1) / (lens_3d - 1)
-        features = op.Where(mask, (raw_features - mean) / (op.Sqrt(var) + 1e-5), 0.0)
+        if vad:
+            masked_features = op.Where(mask, raw_features, 0.0)
+            features = op.Pad(
+                masked_features, pads=op.Concat(op.Constant(value=[0, 0, 0, 0, 0]), op.Reshape(frames % 2, [1]), axis=0)
+            )
+        else:
+            lens_3d = op.CastLike(lens_3d, raw_features)
+            mean = op.ReduceSum(op.Where(mask, raw_features, 0.0), axes=[-1], keepdims=1) / lens_3d
+            var = op.ReduceSumSquare(op.Where(mask, raw_features - mean, 0.0), axes=[-1], keepdims=1) / (lens_3d - 1)
+            features = op.Where(mask, (raw_features - mean) / (op.Sqrt(var) + 1e-5), 0.0)
         return features, features_lens
 
     assert isinstance(NemoPreprocessor, OnnxFunction)

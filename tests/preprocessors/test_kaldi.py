@@ -4,6 +4,7 @@ import pytest
 import torch
 import torchaudio
 
+from onnx_asr.asr import Preprocessor
 from onnx_asr.preprocessors.numpy_preprocessor import KaldiPreprocessorNumpy
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 from onnx_asr.utils import pad_list
@@ -136,7 +137,28 @@ def test_wespeaker_preprocessor(preprocessor_wespeaker, waveforms):
     np.testing.assert_allclose(actual, expected, atol=5e-4, rtol=5e-4)
 
 
-@pytest.mark.parametrize("name", ["kaldi", "wespeaker"])
+@pytest.mark.parametrize("implementation", ["numpy", "onnx_func", "onnx_model", "onnx_func_conv", "onnx_model_conv"])
+def test_firered_preprocessor(implementation, waveforms):
+    waveforms, lens = pad_list(waveforms)
+    expected, expected_lens = preprocessor_origin(waveforms * 32768, lens, snip_edges=True, high_freq=0)
+    preprocessor: Preprocessor
+    match implementation:
+        case "numpy":
+            preprocessor = KaldiPreprocessorNumpy("firered")
+        case "onnx_func":
+            preprocessor = kaldi.create_preprocessor("firered")
+        case "onnx_model":
+            preprocessor = OnnxPreprocessor("firered", {"providers": ["CPUExecutionProvider"]})
+        case "onnx_func_conv":
+            preprocessor = kaldi.create_preprocessor("firered", conv=True)
+        case "onnx_model_conv":
+            preprocessor = OnnxPreprocessor("firered_conv", {"providers": ["CPUExecutionProvider"]})
+    actual, actual_lens = preprocessor(waveforms, lens)
+    np.testing.assert_array_equal(actual_lens, expected_lens)
+    np.testing.assert_allclose(actual, expected, atol=5e-4, rtol=1e-4)
+
+
+@pytest.mark.parametrize("name", ["kaldi", "wespeaker", "firered"])
 @pytest.mark.parametrize("conv", [False, True])
 def test_exact_fbank_dc_offset(name, conv):
     rng = np.random.default_rng(42)
@@ -145,7 +167,7 @@ def test_exact_fbank_dc_offset(name, conv):
     lengths = np.array([16000, 9001], dtype=np.int64)
     audio[np.arange(audio.shape[1]) >= lengths[:, None]] = 0
     expected, expected_lengths = preprocessor_origin(
-        audio,
+        audio * (32768 if name == "firered" else 1),
         lengths,
         snip_edges=name != "kaldi",
         high_freq=-400 if name == "kaldi" else 0,

@@ -70,3 +70,14 @@ def melscale_fbanks(
         fb *= 2.0 / (m_pts[2:] - m_pts[:-2])
 
     return fb
+
+
+def ten_melscale_fbanks(n_fft: int, n_mels: int, sample_rate: int) -> npt.NDArray[np.float32]:
+    """Create TEN VAD's HTK Mel filters with vertices quantized to FFT bins."""
+    mel_points = np.linspace(0, 2595 * np.log10(1 + sample_rate / 2 / 700), n_mels + 2)
+    bins = np.floor((n_fft + 1) * 700 * (10 ** (mel_points / 2595) - 1) / sample_rate).astype(np.int64)
+    filters = np.zeros((n_fft // 2 + 1, n_mels), dtype=np.float32)
+    for index, (left, center, right) in enumerate(zip(bins[:-2], bins[1:-1], bins[2:], strict=True)):
+        filters[left:center, index] = np.arange(center - left) / (center - left)
+        filters[center:right, index] = np.arange(right - center, 0, -1) / (right - center)
+    return filters
