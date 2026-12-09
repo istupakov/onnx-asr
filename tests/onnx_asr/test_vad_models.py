@@ -11,6 +11,7 @@ from onnx_asr.asr import Preprocessor
 from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam_vad import GigaamVad
 from onnx_asr.models.marblenet import MarbleNetVad
+from onnx_asr.models.ten import TenVad
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
 from onnx_asr.vad import AudioChunk, AudioStream, BaseVad
@@ -207,3 +208,72 @@ def test_windowed_vad_overlap_probabilities(
             actual[i].extend(block.probabilities[i, :count])
     for i, count in enumerate(model_type._frame_lengths(lengths)):
         np.testing.assert_allclose(actual[i], expected[i, :count], atol=1e-7)
+
+
+@pytest.fixture
+def ten_model(implementation: str, monkeypatch: pytest.MonkeyPatch) -> tuple[TenVad, Preprocessor, Mock]:
+    preprocessor = create_preprocessor("ten", implementation)
+    session = Mock()
+
+    def run(_outputs: list[str], inputs: dict[str, npt.NDArray[np.float32]]) -> list[npt.NDArray[np.float32]]:
+        features = inputs["features"]
+        output = (features.mean(axis=1) + inputs["context"][:, -1, 0] + inputs["h1"][:, 0])[:, None, None]
+        frame = np.pad(features, ((0, 0), (0, 1)))[:, None, :]
+        context = np.concatenate((inputs["context"][:, 1:], frame), axis=1)
+        return [output, *(inputs[name] + 1 for name in ("h1", "c1", "h2", "c2")), context]
+
+    session.run.side_effect = run
+    monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: session)
+    model = TenVad({"model": Path("unused.onnx")}, lambda _name: preprocessor, {})
+    return model, preprocessor, session
+
+
+@pytest.fixture
+def ten_audio() -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+    rng = np.random.default_rng(42)
+    audio = rng.normal(0, 0.1, (4, 4097)).astype(np.float32)
+    return audio, np.array([4097, 1024, 17, 0], dtype=np.int64)
+
+
+def ten_probabilities(
+    model: BaseVad, audio: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64], width: int
+) -> npt.NDArray[np.float32]:
+    stream = AudioStream(chunks(audio, lengths, width), batch_size=len(lengths))
+    values = [block.probabilities for block in model._iter_probabilities(stream, 16000)]
+    return np.concatenate(values, axis=1)
+
+
+@pytest.mark.parametrize("width", [1, 256, 317, 4097])
+def test_ten_streaming_features(
+    ten_model: tuple[TenVad, Preprocessor, Mock],
+    ten_audio: tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]],
+    width: int,
+) -> None:
+    model, preprocessor, session = ten_model
+    audio, lengths = ten_audio
+    # Nonzero caller padding must not affect a completed recording.
+    reference, _ = preprocessor(np.where(np.arange(audio.shape[1]) < lengths[:, None], audio, 0), lengths)
+    ten_probabilities(model, audio, lengths, width)
+    features = np.stack([call.args[1]["features"] for call in session.run.call_args_list], axis=-1)
+    for row, length in enumerate(lengths):
+        count = (int(length) + 255) // 256
+        np.testing.assert_allclose(features[row, :, :count], reference[row, :, :count], atol=1e-4, rtol=1e-4)
+
+
+@pytest.mark.parametrize("width", [1, 256, 317, 4097])
+def test_ten_batch_and_state(
+    ten_model: tuple[TenVad, Preprocessor, Mock],
+    ten_audio: tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]],
+    width: int,
+) -> None:
+    model, _, _ = ten_model
+    audio, lengths = ten_audio
+    expected = ten_probabilities(model, audio, lengths, audio.shape[1])
+    np.testing.assert_allclose(ten_probabilities(model, audio, lengths, width), expected, atol=1e-4, rtol=1e-4)
+    for row, length in enumerate(lengths):
+        if length == 0:
+            stream = AudioStream([], batch_size=1)
+            assert list(model._iter_probabilities(stream, 16000)) == []
+            continue
+        single = ten_probabilities(model, audio[row : row + 1, :length], np.array([length], dtype=np.int64), width)
+        np.testing.assert_allclose(single[0], expected[row, : single.shape[1]], atol=1e-4, rtol=1e-4)
