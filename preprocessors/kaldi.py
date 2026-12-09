@@ -8,7 +8,7 @@ from onnxscript import opset17 as op
 
 from preprocessors import onnx_asr_opset
 from preprocessors.fbanks import melscale_fbanks
-from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
+from preprocessors.stft import conv_power_spectrogram, fourier_coefficients, stft_conv_weights
 
 sample_rate = 16_000
 n_fft = 512
@@ -66,6 +66,7 @@ def create_preprocessor(
     scale = 32768.0 if name == "firered" else 1.0
     length_offset = win_length if snip else -hop_length // 2
     frame_offset = 1 if snip else 0
+    coefficients = fourier_coefficients(n_fft)
 
     @no_type_check
     @script(
@@ -87,7 +88,7 @@ def create_preprocessor(
             # Center around one sample first to reduce cancellation for DC-heavy audio.
             waveforms = waveforms - waveforms[:, :1]
         if conv:
-            weights = stft_conv_weights(conv_window, n_fft, coefficient, remove_dc_offset=remove_dc_offset)
+            weights = stft_conv_weights(conv_window, coefficients, coefficient, remove_dc_offset=remove_dc_offset)
             spectrogram = conv_power_spectrogram(waveforms, weights)
         else:
             if remove_dc_offset:

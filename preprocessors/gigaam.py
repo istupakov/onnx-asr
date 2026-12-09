@@ -8,7 +8,7 @@ from onnxscript import opset17 as op
 
 from preprocessors import onnx_asr_opset
 from preprocessors.fbanks import melscale_fbanks
-from preprocessors.stft import conv_power_spectrogram, stft_conv_weights
+from preprocessors.stft import conv_power_spectrogram, fourier_coefficients, stft_conv_weights
 
 sample_rate = 16_000
 n_fft_v2 = sample_rate // 40
@@ -37,6 +37,7 @@ def create_preprocessor(version: Literal["v2", "v4"], *, conv: bool = False) -> 
     center = version == "v2"
     length_offset = 0 if center else window_length
     description = "v2" if center else "v3/v4"
+    coefficients = fourier_coefficients(n_fft)
 
     @no_type_check
     @script(
@@ -50,7 +51,7 @@ def create_preprocessor(version: Literal["v2", "v4"], *, conv: bool = False) -> 
         if center:
             waveforms = op.Pad(waveforms, pads=op.Constant(value=[0, n_fft // 2, 0, n_fft // 2]), mode="reflect")
         if conv:
-            weights = stft_conv_weights(window, n_fft, 0.0, remove_dc_offset=False)
+            weights = stft_conv_weights(window, coefficients, 0.0, remove_dc_offset=False)
             spectrogram = conv_power_spectrogram(waveforms, weights)
         else:
             hann_window = op.HannWindow(window_length)

@@ -13,17 +13,24 @@ from collections.abc import Sequence
 from typing import no_type_check
 
 import numpy as np
-from onnxscript import DOUBLE, FLOAT, INT64, script
+import numpy.typing as npt
+from onnxscript import DOUBLE, FLOAT, script
 from onnxscript import opset17 as op
 
 from preprocessors import onnx_asr_opset
+
+
+def fourier_coefficients(n_fft: int) -> npt.NDArray[np.float64]:
+    """Tabulate one period in FP64; ONNX Runtime < 1.29 lacks a CPU FP64 Cos kernel."""
+    angles = 2 * np.pi * np.arange(n_fft) / n_fft
+    return np.stack((np.cos(angles), -np.sin(angles)))
 
 
 @no_type_check
 @script(onnx_asr_opset)
 def stft_conv_weights(
     window: DOUBLE["kernel_size"],
-    n_fft: INT64,
+    coefficients: DOUBLE[2, "n_fft"],
     preemphasis_coefficient: DOUBLE,
     remove_dc_offset: bool,
 ) -> FLOAT["channels", 1, "kernel_size"]:
@@ -32,11 +39,11 @@ def stft_conv_weights(
     Keep the large intermediate tensors unfolded at build time so ONNX Runtime
     can generate and constant-fold the kernel when creating a session.
     """
-    frequencies = op.Cast(op.Range(0, n_fft / 2 + 1, 1), to=DOUBLE.dtype)
-    samples = op.Cast(op.Range(0, op.Squeeze(op.Shape(window)), 1), to=DOUBLE.dtype)
-    indices = op.Unsqueeze(frequencies, axes=[1]) * op.Unsqueeze(samples, axes=[0])
-    angles = op.Constant(value=np.array(2 * np.pi, dtype=np.float64)) * indices / op.Cast(n_fft, to=DOUBLE.dtype)
-    basis = op.Concat(op.Cos(angles), -op.Sin(angles), axis=0) * window
+    n_fft = op.Squeeze(op.Shape(coefficients, start=1, end=2))
+    frequencies = op.Range(0, n_fft / 2 + 1, 1)
+    samples = op.Range(0, op.Squeeze(op.Shape(window)), 1)
+    indices = (op.Unsqueeze(frequencies, axes=[1]) * op.Unsqueeze(samples, axes=[0])) % n_fft
+    basis = op.Flatten(op.Gather(coefficients, indices, axis=1), axis=2) * window
     weights = basis
     preemphasis_coefficient = op.Cast(preemphasis_coefficient, to=DOUBLE.dtype)
     if preemphasis_coefficient != op.Constant(value=np.array(0.0, dtype=np.float64)):
