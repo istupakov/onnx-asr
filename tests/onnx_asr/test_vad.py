@@ -184,6 +184,7 @@ def model() -> TextResultsAsrAdapter:
         "onnx-community/pyannote-segmentation-3.0",
         "gigaam-vad",
         "nemo-marblenet-vad",
+        "firered-vad",
     ],
 )
 def vad(request: pytest.FixtureRequest) -> VadAdapter:

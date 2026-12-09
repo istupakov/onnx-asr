@@ -8,13 +8,14 @@ import numpy.typing as npt
 import pytest
 
 from onnx_asr.asr import Preprocessor
+from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam_vad import GigaamVad
 from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
 from onnx_asr.vad import AudioChunk, AudioStream, BaseVad
 
-ModelCase: TypeAlias = tuple[type[GigaamVad | MarbleNetVad], str, int, int, list[int]]
+ModelCase: TypeAlias = tuple[type[GigaamVad | MarbleNetVad | FireRedVad], str, int, int, list[int]]
 
 
 def create_preprocessor(name: str, implementation: str) -> Preprocessor:
@@ -47,6 +48,16 @@ def create_preprocessor(name: str, implementation: str) -> Preprocessor:
             ),
             id="marblenet",
         ),
+        pytest.param(
+            (
+                FireRedVad,
+                "firered",
+                160,
+                400,
+                [0, 0, 0, 0, 0, 0, 1, 1, 2, 838, 998, 998, 998, 999, 1000, 1000, 1678, 2000, 2498],
+            ),
+            id="firered",
+        ),
     ],
 )
 def model_case(request: pytest.FixtureRequest) -> ModelCase:
@@ -67,6 +78,8 @@ def model(model_case: ModelCase, implementation: str, monkeypatch: pytest.Monkey
             logits = np.zeros((len(features), (features.shape[2] + 1) // 2, 2), dtype=np.float32)
             logits[:, :, 1] = 9
             return [logits]
+        if model_type is FireRedVad:
+            return [np.full(features.shape[:2], 0.999, dtype=np.float32)]
         raise ValueError(model_type)
 
     session.run.side_effect = run
@@ -148,14 +161,15 @@ def test_vad_valid_frames_and_recording_ends(model: BaseVad, model_case: ModelCa
         )
 
 
-@pytest.mark.parametrize("model_type", [MarbleNetVad])
+@pytest.mark.parametrize("model_type", [MarbleNetVad, FireRedVad])
 @pytest.mark.parametrize("width", [317, 16001, 400000])
 def test_windowed_vad_overlap_probabilities(
-    monkeypatch: pytest.MonkeyPatch, width: int, model_type: type[MarbleNetVad]
+    monkeypatch: pytest.MonkeyPatch, width: int, model_type: type[MarbleNetVad | FireRedVad]
 ) -> None:
     # A finite-context classifier makes incorrect window joins visible.
-    step = 320
-    context = 80
+    firered = model_type is FireRedVad
+    step = 160 if firered else 320
+    context = 170 if firered else 80
     kernel = np.full(2 * context + 1, 1 / (2 * context + 1), dtype=np.float32)
 
     def logits(features: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
@@ -168,12 +182,12 @@ def test_windowed_vad_overlap_probabilities(
         lens = model_type._frame_lengths(waveforms_lens)
         features = waveforms[:, ::step][:, : int(lens.max())].copy()
         features[np.arange(features.shape[1]) >= lens[:, None]] = 0
-        return features[:, None, :], lens * 2
+        return (features[:, :, None] if firered else features[:, None, :]), lens * (1 if firered else 2)
 
     def run(_outputs: list[str], inputs: dict[str, npt.NDArray[np.float32]]) -> list[npt.NDArray[np.float32]]:
-        features = inputs["features"][:, 0]
+        features = inputs["features"][:, :, 0] if firered else inputs["features"][:, 0]
         scores = logits(features)
-        return [scores]
+        return [(1 / (1 + np.exp(-scores[:, :, 1]))).astype(np.float32) if firered else scores]
 
     session = Mock()
     session.run.side_effect = run
@@ -184,7 +198,7 @@ def test_windowed_vad_overlap_probabilities(
     audio = np.broadcast_to(np.repeat(signal, step), (len(lengths), int(lengths.max()))).copy()
     audio[np.arange(audio.shape[1]) >= lengths[:, None]] = 0
     features, _ = preprocessor(audio, lengths)
-    expected_logits = logits(features[:, 0])[:, :, 1]
+    expected_logits = logits(features[:, :, 0] if firered else features[:, 0])[:, :, 1]
     expected = 1 / (1 + np.exp(-expected_logits))
     actual: list[list[float]] = [[] for _ in lengths]
     for block in model._iter_probabilities(AudioStream(chunks(audio, lengths, width), batch_size=len(lengths)), 16000):

@@ -255,6 +255,7 @@ for index, segment in model.recognize(recordings, batch_size=4, vad_batch_size=2
 * `silero-vad` (or `silero`) for Silero VAD ([origin](https://github.com/snakers4/silero-vad), [onnx](https://huggingface.co/istupakov/silero-vad-onnx))
 * `gigaam-vad` for GigaAM VAD ([origin](https://github.com/salute-developers/GigaAM), [onnx](https://huggingface.co/istupakov/gigaam-vad-onnx))
 * `nemo-marblenet-vad` for Frame-VAD Multilingual MarbleNet v2.0 ([origin](https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0), [onnx](https://huggingface.co/istupakov/marblenet-vad-onnx))
+* `firered-vad` for offline FireRed VAD ([origin](https://github.com/FireRedTeam/FireRedVAD), [onnx](https://huggingface.co/istupakov/firered-vad-onnx))
 * `onnx-community/pyannote-segmentation-3.0` for PyAnnote VAD ([origin](https://github.com/pyannote/pyannote-audio), [onnx](https://huggingface.co/onnx-community/pyannote-segmentation-3.0))
 
 ### Run VAD separately
