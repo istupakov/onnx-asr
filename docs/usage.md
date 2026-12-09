@@ -213,22 +213,93 @@ Load a VAD ONNX model from Hugging Face and recognize a WAV file:
 ```py
 import onnx_asr
 
-vad = onnx_asr.load_vad("silero")
+vad = onnx_asr.load_vad("silero-vad")
 model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3").with_vad(vad)
 for res in model.recognize("test.wav"):
     print(res)
 ```
 
-API reference: [onnx_asr.load_vad][], [onnx_asr.load_model][], [with_vad][onnx_asr.adapters.AsrAdapter.with_vad],
-[recognize][onnx_asr.adapters.SegmentResultsAsrAdapter.recognize], [SegmentResult][onnx_asr.vad.SegmentResult]
+API reference: [onnx_asr.load_vad][], [onnx_asr.load_model][], [with_vad][onnx_asr.adapters.TextResultsAsrAdapter.with_vad],
+[recognize][onnx_asr.adapters.SegmentResultsAsrAdapter.recognize], [SegmentResult][onnx_asr.adapters.SegmentResult],
+[SegmentationOptions][onnx_asr.vad.SegmentationOptions], [VadRecognizeOptions][onnx_asr.adapters.VadRecognizeOptions]
 
 > [!TIP]
 > You will most likely need to adjust VAD parameters to get the correct results.
+> Set defaults when calling `with_vad(vad, threshold=0.5)` above. Override them for one recording or batch
+> with `model.recognize("test.wav", threshold=0.7)`; later calls retain the defaults.
+
+### Recognize a batch with VAD
+
+> [!WARNING]
+> **Breaking change in v0.13:** For a list of recordings, VAD-assisted recognition now returns
+> a single iterator of `(index, segment)` pairs instead of a list of per-recording iterators.
+> The index is the recording's zero-based position in the input list. Results from different
+> recordings can interleave, and recordings without detected speech yield no results.
+> Move `batch_size` from `with_vad()` to `recognize()`. The result for a single recording
+> is still an iterator of segments, without indices.
+
+Using the VAD-assisted model from above:
+
+```py
+recordings = ["test1.wav", "test2.wav", "test3.wav"]
+
+for index, segment in model.recognize(recordings, batch_size=4, vad_batch_size=2):
+    print(recordings[index], segment.start, segment.end, segment.text)
+```
+
+`vad_batch_size` limits recordings per VAD batch (default: one; `None` removes the limit).
+`batch_size` limits segments per ASR call (default: four), even across VAD batches.
 
 ### Supported VAD names
 
-* `silero` for Silero VAD ([origin](https://github.com/snakers4/silero-vad), [onnx](https://huggingface.co/istupakov/silero-vad-onnx))
+* `silero-vad` (or `silero`) for Silero VAD ([origin](https://github.com/snakers4/silero-vad), [onnx](https://huggingface.co/istupakov/silero-vad-onnx))
 * `onnx-community/pyannote-segmentation-3.0` for PyAnnote VAD ([origin](https://github.com/pyannote/pyannote-audio), [onnx](https://huggingface.co/onnx-community/pyannote-segmentation-3.0))
+
+### Run VAD separately
+
+Use `segment` to iterate over `(start, end)` pairs in seconds without loading an ASR model.
+Pass a WAV path or a NumPy waveform (with its input `sample_rate`). A batch yields
+`(index, (start, end))` pairs, where `index` is the zero-based position of the recording in the input list.
+A recording without speech yields no intervals.
+By default, VAD processes one recording per batch. Use `batch_size` to change this limit,
+or set it to `None` for no limit.
+
+```py
+vad = onnx_asr.load_vad("silero-vad")
+spans = list(vad.segment("test.wav"))  # Save intervals for reuse; otherwise iterate directly.
+
+# Optionally recognize the same intervals without running VAD again.
+model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
+for result in model.recognize_segments("test.wav", spans):
+    print(result.text)
+```
+
+API reference: [onnx_asr.load_vad][], [segment][onnx_asr.adapters.VadAdapter.segment],
+[SegmentationOptions][onnx_asr.vad.SegmentationOptions], [onnx_asr.load_model][],
+[recognize_segments][onnx_asr.adapters.AsrAdapter.recognize_segments]
+
+### Recognize supplied intervals without VAD
+
+If you already have intervals from diarization or another VAD, pass them directly to ASR.
+Use `(start, end)` pairs in seconds within the original recording. Intervals are not merged or reordered.
+
+```py
+model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
+for result in model.recognize_segments("test.wav", [(0.5, 1.8), (1.6, 2.4)]):
+    print(result.start, result.end, result.text)
+```
+
+For a batch, supply one iterable of intervals per recording. In both this mode and VAD-assisted recognition,
+each ASR call can include up to `batch_size` segments from different recordings (default: four). Both yield
+`(index, result)` pairs for batch input; recordings with no segments yield no results.
+When supplying intervals, use `read_batch_size` to control how many recordings are loaded and
+resampled per batch (default: one, `None` for no limit). This does not limit how many segments ASR
+processes together.
+Use `model.with_timestamps().recognize_segments(...)` for token timestamps relative to each segment.
+
+API reference: [onnx_asr.load_model][], [recognize_segments][onnx_asr.adapters.AsrAdapter.recognize_segments],
+[with_timestamps][onnx_asr.adapters.TextResultsAsrAdapter.with_timestamps],
+[SegmentResult][onnx_asr.adapters.SegmentResult], [TimestampedSegmentResult][onnx_asr.adapters.TimestampedSegmentResult]
 
 ## CLI
 

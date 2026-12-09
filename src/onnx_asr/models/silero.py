@@ -1,106 +1,50 @@
 """Silero VAD implementation."""
 
-from collections.abc import Iterable, Iterator
-from itertools import chain
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
-import numpy.typing as npt
 import onnxruntime as rt
 
+from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import BaseVad
+from onnx_asr.vad import AudioStream, BaseVad, _ProbabilityChunk
 
 
 class SileroVad(BaseVad):
-    """Silero VAD implementation."""
+    """Silero VAD with batched, call-local recurrent state."""
 
-    def __init__(self, model_files: dict[str, Path], onnx_options: OnnxSessionOptions):
-        """Create Silero VAD.
+    supported_sample_rates: tuple[Literal[8_000, 16_000], ...] = (16_000, 8_000)
 
-        Args:
-            model_files: Dict with paths to model files.
-            onnx_options: Options for onnxruntime InferenceSession.
-
-        """
+    def __init__(
+        self,
+        model_files: dict[str, Path],
+        preprocessor_factory: Callable[[str], Preprocessor],
+        onnx_options: OnnxSessionOptions,
+    ):
+        """Load the model; inference state is created separately for each iterator."""
         self._model = rt.InferenceSession(model_files["model"], **onnx_options)
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
-    def _encode(
-        self, waveforms: npt.NDArray[np.float32], sample_rate: int, hop_size: int, context_size: int
-    ) -> Iterator[npt.NDArray[np.float32]]:
-        frames = np.lib.stride_tricks.sliding_window_view(waveforms, context_size + hop_size, axis=-1)[
-            :, hop_size - context_size :: hop_size
-        ]
-
-        state: npt.NDArray[np.float32] = np.zeros((2, frames.shape[0], 128), dtype=np.float32)
-
-        def process(frame: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
-            nonlocal state
+    def _iter_probabilities(
+        self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
+    ) -> Iterator[_ProbabilityChunk]:
+        hop_size = sample_rate * 32 // 1000
+        context_size = hop_size // 8
+        state = np.zeros((2, len(stream.lengths), 128), dtype=np.float32)
+        context = np.zeros((len(stream.lengths), context_size), dtype=np.float32)
+        for start, frame in stream.windows(hop_size, hop_size):
             output, new_state = self._model.run(
-                ["output", "stateN"], {"input": frame, "state": state, "sr": [sample_rate]}
+                ["output", "stateN"],
+                {"input": np.concatenate((context, frame), axis=1), "state": state, "sr": [sample_rate]},
             )
             assert is_float32_array(output)
             assert is_float32_array(new_state)
             state = new_state
-            return output[:, 0]
-
-        yield process(np.pad(waveforms[:, :hop_size], ((0, 0), (context_size, 0))))
-
-        for i in range(frames.shape[1]):
-            yield process(frames[:, i])
-
-        if last_frame := waveforms.shape[1] % hop_size:
-            yield process(np.pad(waveforms[:, -last_frame - context_size :], ((0, 0), (0, hop_size - last_frame))))
-
-    def _find_segments(
-        self,
-        probs: Iterable[np.float32],
-        hop_size: int,
-        *,
-        threshold: float = 0.5,
-        neg_threshold: float | None = None,
-        **kwargs: float,
-    ) -> Iterator[tuple[int, int]]:
-        if neg_threshold is None:
-            neg_threshold = threshold - 0.15
-
-        state = 0
-        start = 0
-        for i, p in enumerate(chain(probs, (np.float32(0),))):
-            if state == 0 and p >= threshold:
-                state = 1
-                start = i * hop_size
-            elif state == 1 and p < neg_threshold:
-                state = 0
-                yield start, i * hop_size
-
-    def segment_batch(
-        self,
-        waveforms: npt.NDArray[np.float32],
-        waveforms_len: npt.NDArray[np.int64],
-        sample_rate: Literal[8_000, 16_000],
-        **kwargs: float,
-    ) -> Iterator[Iterator[tuple[int, int]]]:
-        """Segment waveforms batch."""
-        hop_size = 512 if sample_rate == 16_000 else 256
-        context_size = 64 if sample_rate == 16_000 else 32
-
-        def segment(probs: Iterable[np.float32], waveform_len: np.int64, **kwargs: float) -> Iterator[tuple[int, int]]:
-            return self._merge_segments(
-                self._find_segments(probs, hop_size, **kwargs), int(waveform_len), sample_rate, **kwargs
-            )
-
-        encoding = self._encode(waveforms, sample_rate, hop_size, context_size)
-        if len(waveforms) == 1:
-            yield segment((probs[0] for probs in encoding), waveforms_len[0], **kwargs)
-        else:
-            yield from (
-                segment(probs, waveform_len, **kwargs)
-                for probs, waveform_len in zip(zip(*encoding, strict=True), waveforms_len, strict=True)
-            )
+            context = frame[:, -context_size:].copy()
+            yield _ProbabilityChunk(start, hop_size, output)

@@ -7,7 +7,7 @@ from typing import Any, Literal
 import onnxruntime as rt
 from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]
 
-from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter
+from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter, VadAdapter
 from onnx_asr.asr import Asr, Preprocessor
 from onnx_asr.model_specs import AsrTypes, VadTypes
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
@@ -17,7 +17,6 @@ from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, Identity
 from onnx_asr.preprocessors.resampler import Resampler
 from onnx_asr.resolver import Resolver
 from onnx_asr.se import SpeakerEmbedding
-from onnx_asr.vad import Vad
 
 _TROUBLESHOOTING_URL = "https://istupakov.github.io/onnx-asr/troubleshooting/"
 
@@ -204,7 +203,7 @@ class Manager:
         *,
         quantization: str | None = None,
         config: OnnxSessionOptions | None = None,
-    ) -> Vad:
+    ) -> VadAdapter:
         """Create a voice activity detector.
 
         Args:
@@ -215,7 +214,8 @@ class Manager:
         """
         if config is None:
             config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
-        return resolver.model_type(resolver.resolve_model(quantization=quantization), config)
+        vad = resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
+        return VadAdapter(vad, self._create_resampler)
 
     def create_se(
         self,
