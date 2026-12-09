@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import onnxscript
 
-from preprocessors import gigaam, kaldi, nemo, resample, whisper
+from preprocessors import gigaam, kaldi, nemo, resample, ten, whisper
 
 
 def save_onnx(function: onnxscript.OnnxFunction[..., Any], filename: Path, version: str) -> None:
@@ -33,9 +33,12 @@ def create_preprocessors(*, conv: bool = False) -> dict[str, onnxscript.OnnxFunc
         "gigaam_v4": gigaam.create_preprocessor("v4", conv=conv),
         "kaldi": kaldi.create_preprocessor("kaldi", conv=conv),
         "wespeaker": kaldi.create_preprocessor("wespeaker", conv=conv),
+        "firered": kaldi.create_preprocessor("firered", conv=conv),
         "nemo64": nemo.create_preprocessor(64, conv=conv),
         "nemo80": nemo.create_preprocessor(80, conv=conv),
+        "nemo80_vad": nemo.create_preprocessor(80, conv=conv, vad=True),
         "nemo128": nemo.create_preprocessor(128, conv=conv),
+        "ten": ten.create_preprocessor(conv=conv),
         "whisper80": whisper.create_preprocessor(80, conv=conv),
         "whisper128": whisper.create_preprocessor(128, conv=conv),
     }
@@ -71,6 +74,7 @@ def save_fbanks(preprocessors_dir: Path) -> None:
         "nemo64": nemo.melscale_fbanks64,
         "nemo80": nemo.melscale_fbanks80,
         "nemo128": nemo.melscale_fbanks128,
+        "ten": ten.melscale_fbanks,
         "whisper80": whisper.melscale_fbanks80,
         "whisper128": whisper.melscale_fbanks128,
     }

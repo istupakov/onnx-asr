@@ -72,8 +72,9 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
     _float_eps = float(np.finfo(np.float32).eps)
 
     def __init__(self, name: str):  # noqa: D107
-        assert name in ("kaldi", "wespeaker")
-        super().__init__(name)
+        assert name in ("kaldi", "wespeaker", "firered")
+        super().__init__("wespeaker" if name == "firered" else name)
+        self._scale = 32768 if name == "firered" else 1
         self._snip_edges = name != "kaldi"
         self._window = (
             np.hamming(self._win_length).astype(np.float32)
@@ -100,6 +101,8 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         """Convert waveforms to model features."""
+        if self._scale != 1:
+            waveforms = waveforms * self._scale
         if not self._snip_edges:
             waveforms = self._symmetric_pad(waveforms, waveforms_lens)
             features_lens = (waveforms_lens + self._hop_length // 2) // self._hop_length
@@ -143,7 +146,8 @@ class NemoPreprocessorNumpy(_NumpyPreprocessor):
 
     def __init__(self, name: str):  # noqa: D107
         assert name.startswith("nemo")
-        super().__init__(name)
+        super().__init__(name.removesuffix("_vad"))
+        self._normalize = not name.endswith("_vad")
         if name == "nemo64":
             self._win_length = 320
 
@@ -166,6 +170,10 @@ class NemoPreprocessorNumpy(_NumpyPreprocessor):
 
         features_lens = waveforms_lens // self._hop_length
         mask = np.arange(log_mel_spectrogram.shape[1])[None, :, None] < features_lens[:, None, None]
+        if not self._normalize:
+            features = np.where(mask, log_mel_spectrogram, 0.0)
+            features = np.pad(features, ((0, 0), (0, features.shape[1] % 2), (0, 0)))
+            return features.transpose(0, 2, 1), features_lens
         mean = np.divide(
             np.where(mask, log_mel_spectrogram, 0.0).sum(axis=1, keepdims=True),
             features_lens[:, None, None],
@@ -178,6 +186,37 @@ class NemoPreprocessorNumpy(_NumpyPreprocessor):
         )
         features = np.where(mask, (log_mel_spectrogram - mean) / (np.sqrt(var) + 1e-5), 0.0)
         return features.transpose(0, 2, 1), features_lens
+
+
+class TenPreprocessorNumpy(_NumpyPreprocessor):
+    """Causal TEN VAD log-Mel features without model-specific normalization."""
+
+    _n_fft = 1024
+    _win_length = 768
+    _hop_length = 256
+    _preemph = np.float32(0.97)
+    _log_zero_guard_value = 1e-20
+
+    def __init__(self, name: str):  # noqa: D107
+        assert name == "ten"
+        super().__init__(name)
+        self._window = np.hanning(self._win_length + 1)[:-1].astype(np.float32)
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Convert waveforms to causal features, padding the last partial hop."""
+        waveforms = np.where(np.arange(waveforms.shape[1]) < waveforms_lens[:, None], waveforms, 0.0)
+        tail = (-waveforms.shape[1]) % self._hop_length
+        waveforms = np.pad(waveforms, ((0, 0), (0, tail)))
+        waveforms = waveforms - self._preemph * np.pad(waveforms, ((0, 0), (1, 0)))[:, :-1]
+        waveforms = np.pad(waveforms, ((0, 0), (self._win_length - self._hop_length, 0)))
+        frames = np.lib.stride_tricks.sliding_window_view(waveforms, self._win_length, axis=1)[:, :: self._hop_length]
+        spectrum = np.abs(np.fft.rfft(frames * self._window, self._n_fft)).astype(np.float32) ** 2
+        log_mel_spectrogram = np.log(np.matmul(spectrum, self._melscale_fbanks) + self._log_zero_guard_value)
+        features_lens = (waveforms_lens + self._hop_length - 1) // self._hop_length
+        mask = np.arange(log_mel_spectrogram.shape[1]) < features_lens[:, None]
+        return np.where(mask[:, :, None], log_mel_spectrogram, 0.0).transpose(0, 2, 1), features_lens
 
 
 class WhisperPreprocessorNumpy(_NumpyPreprocessor):
@@ -221,10 +260,12 @@ def create_numpy_preprocessor(name: str) -> Preprocessor:
     match name:
         case _ if name.startswith("gigaam"):
             return GigaamPreprocessorNumpy(name)
-        case "kaldi" | "wespeaker":
+        case "kaldi" | "wespeaker" | "firered":
             return KaldiPreprocessorNumpy(name)
         case _ if name.startswith("nemo"):
             return NemoPreprocessorNumpy(name)
+        case "ten":
+            return TenPreprocessorNumpy(name)
         case _ if name.startswith("whisper"):
             return WhisperPreprocessorNumpy(name)
         case _:
