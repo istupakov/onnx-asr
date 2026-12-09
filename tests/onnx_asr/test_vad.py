@@ -182,6 +182,7 @@ def model() -> TextResultsAsrAdapter:
     params=[
         "silero-vad",
         "onnx-community/pyannote-segmentation-3.0",
+        "gigaam-vad",
     ],
 )
 def vad(request: pytest.FixtureRequest) -> VadAdapter:
