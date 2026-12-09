@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import TypeAlias
 
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc, GigaamV4E2eCtc
+from onnx_asr.models.gigaam_vad import GigaamVad
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 from onnx_asr.models.pyannote import PyAnnoteVad
@@ -27,7 +28,7 @@ AsrTypes: TypeAlias = (
     | WhisperHf
     | WhisperOrt
 )
-VadTypes: TypeAlias = SileroVad | PyAnnoteVad
+VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad
 
 
 def _file_patterns(onnx_stems: Mapping[str, str], **other_files: str) -> Callable[[str | None], Mapping[str, str]]:
@@ -177,6 +178,7 @@ ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
 _SILERO_VAD = ModelSpec(SileroVad, _file_patterns({"model": "silero_vad"}), repo_id="istupakov/silero-vad-onnx")
 
 VAD_MODELS: Mapping[str, ModelSpec[VadTypes]] = {
+    "gigaam-vad": ModelSpec(GigaamVad, _file_patterns({"model": "vad"}), repo_id="istupakov/gigaam-vad-onnx"),
     "silero": _SILERO_VAD,
     "silero-vad": _SILERO_VAD,
     "pyannote": ModelSpec(PyAnnoteVad, _file_patterns({"model": "**/model"})),

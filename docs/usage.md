@@ -253,6 +253,7 @@ for index, segment in model.recognize(recordings, batch_size=4, vad_batch_size=2
 ### Supported VAD names
 
 * `silero-vad` (or `silero`) for Silero VAD ([origin](https://github.com/snakers4/silero-vad), [onnx](https://huggingface.co/istupakov/silero-vad-onnx))
+* `gigaam-vad` for GigaAM VAD ([origin](https://github.com/salute-developers/GigaAM), [onnx](https://huggingface.co/istupakov/gigaam-vad-onnx))
 * `onnx-community/pyannote-segmentation-3.0` for PyAnnote VAD ([origin](https://github.com/pyannote/pyannote-audio), [onnx](https://huggingface.co/onnx-community/pyannote-segmentation-3.0))
 
 ### Run VAD separately
