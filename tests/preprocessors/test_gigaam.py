@@ -62,22 +62,21 @@ def preprocessor_torch(waveforms, lens, *, version):
 )
 def preprocessor(request, version):
     name = f"gigaam_{version}"
-    function_name = f"GigaamPreprocessor{version.upper()}"
     match request.param:
         case "torch":
             return partial(preprocessor_torch, version=version), 0
         case "numpy":
             return GigaamPreprocessorNumpy(name), 5e-5
         case "onnx_func":
-            return getattr(gigaam, function_name), 1e-3
+            return gigaam.create_preprocessor(version), 1e-3
         case "onnx_model":
             return OnnxPreprocessor(name, {}), 1e-3
         case "onnx_model_mt":
             return ConcurrentPreprocessor(OnnxPreprocessor(name, {}), 2), 1e-3
         case "onnx_func_conv":
-            return getattr(gigaam, f"{function_name}Conv"), 1e-3
+            return gigaam.create_preprocessor(version, conv=True), 1e-4
         case "onnx_model_conv":
-            return OnnxPreprocessor(f"{name}_conv", {}), 1e-3
+            return OnnxPreprocessor(f"{name}_conv", {}), 1e-4
 
 
 def test_gigaam_preprocessor(version, preprocessor, waveforms):
@@ -90,7 +89,7 @@ def test_gigaam_preprocessor(version, preprocessor, waveforms):
     assert actual_lens.dtype == np.int64
     assert actual.shape == expected.shape
     assert expected.shape[2] == max(expected_lens)
-    np.testing.assert_equal(actual_lens, expected_lens)
+    np.testing.assert_array_equal(actual_lens, expected_lens)
     if tol == 0:
         np.testing.assert_equal(actual, expected)
     else:

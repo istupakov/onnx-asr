@@ -8,6 +8,8 @@ import numpy as np
 import numpy.typing as npt
 
 import onnx_asr.preprocessors
+from onnx_asr.asr import Preprocessor
+from onnx_asr.utils import ModelNotSupportedError
 
 
 class _NumpyPreprocessor:
@@ -72,12 +74,12 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
     def __init__(self, name: str):  # noqa: D107
         assert name in ("kaldi", "wespeaker")
         super().__init__(name)
-        if name == "kaldi":
-            self._snip_edges = False
-            self._window = np.hanning(self._win_length).astype(np.float32) ** 0.85
-        else:
-            self._snip_edges = True
-            self._window = np.hamming(self._win_length).astype(np.float32)
+        self._snip_edges = name != "kaldi"
+        self._window = (
+            np.hamming(self._win_length).astype(np.float32)
+            if name == "wespeaker"
+            else np.hanning(self._win_length).astype(np.float32) ** 0.85
+        )
 
     def _symmetric_pad(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
@@ -212,3 +214,18 @@ class WhisperPreprocessorNumpy(_NumpyPreprocessor):
         return features.transpose(0, 2, 1), np.full_like(
             waveforms_lens, self._chunk_length * self._sample_rate // self._hop_length
         )
+
+
+def create_numpy_preprocessor(name: str) -> Preprocessor:
+    """Create a NumPy feature extractor by model family."""
+    match name:
+        case _ if name.startswith("gigaam"):
+            return GigaamPreprocessorNumpy(name)
+        case "kaldi" | "wespeaker":
+            return KaldiPreprocessorNumpy(name)
+        case _ if name.startswith("nemo"):
+            return NemoPreprocessorNumpy(name)
+        case _ if name.startswith("whisper"):
+            return WhisperPreprocessorNumpy(name)
+        case _:
+            raise ModelNotSupportedError(name)

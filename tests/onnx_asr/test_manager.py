@@ -52,7 +52,7 @@ def test_with_tensorrt_rtx_profile() -> None:
     assert config["providers"] == [provider]
     assert config["provider_options"] == [
         {
-            "nv_profile_min_shapes": "signal:1x50",
+            "nv_profile_min_shapes": "signal:1x10",
             "nv_profile_max_shapes": "signal:4x30000",
             "nv_profile_opt_shapes": "signal:2x8000",
         }

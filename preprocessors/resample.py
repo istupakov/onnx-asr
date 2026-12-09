@@ -5,11 +5,13 @@ import math
 from onnxscript import FLOAT, INT64, script
 from onnxscript import opset17 as op
 
+from preprocessors import onnx_asr_opset
+
 lowpass_filter_width: float = 6.0
 rolloff: float = 0.99
 
 
-@script()
+@script(onnx_asr_opset)
 def sinc_resample_kernel(orig_freq: FLOAT, new_freq: FLOAT):
     base_freq = op.Min(orig_freq, new_freq) * rolloff
     width = op.Ceil(lowpass_filter_width * orig_freq / base_freq)
@@ -35,7 +37,7 @@ def create_resampler(orig_freq, new_freq):
     pads = (0, width, 0, width + orig_freq)
     strides = (1, orig_freq)
 
-    @script(doc_string=f"Resampling waveform from {orig_freq * gcd} Hz to {new_freq * gcd} Hz")
+    @script(onnx_asr_opset, doc_string=f"Resampling waveform from {orig_freq * gcd} Hz to {new_freq * gcd} Hz")
     def ResamplePreprocessor(
         waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
     ) -> tuple[FLOAT["batch_size", "M"], INT64["batch_size"]]:

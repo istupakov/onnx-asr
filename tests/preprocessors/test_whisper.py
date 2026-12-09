@@ -60,13 +60,13 @@ def preprocessor_tol(request, n_mels):
         case "numpy":
             return WhisperPreprocessorNumpy(f"whisper{n_mels}"), 5e-5
         case "onnx_func":
-            return whisper.WhisperPreprocessor80 if n_mels == 80 else whisper.WhisperPreprocessor128, 5e-3
+            return whisper.create_preprocessor(n_mels), 5e-3
         case "onnx_model":
             return OnnxPreprocessor(f"whisper{n_mels}", {}), 5e-3
         case "onnx_func_conv":
-            return (whisper.WhisperPreprocessor80Conv if n_mels == 80 else whisper.WhisperPreprocessor128Conv), 5e-3
+            return whisper.create_preprocessor(n_mels, conv=True), 1e-4
         case "onnx_model_conv":
-            return OnnxPreprocessor(f"whisper{n_mels}_conv", {}), 5e-3
+            return OnnxPreprocessor(f"whisper{n_mels}_conv", {}), 1e-4
 
 
 def test_whisper_preprocessor(n_mels, preprocessor_tol, waveforms):
@@ -77,7 +77,7 @@ def test_whisper_preprocessor(n_mels, preprocessor_tol, waveforms):
 
     assert actual.dtype == np.float32
     assert expected.shape[2] == max(expected_lens)
-    np.testing.assert_equal(actual_lens, expected_lens)
+    np.testing.assert_array_equal(actual_lens, expected_lens)
     np.testing.assert_allclose(actual, expected, atol=tol, rtol=tol)
 
 
