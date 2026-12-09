@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 from collections.abc import Iterable, Iterator
-from typing import Literal, NamedTuple, Protocol, TypedDict, Unpack
+from typing import ClassVar, Literal, NamedTuple, Protocol, TypedDict, Unpack
 
 import numpy as np
 import numpy.typing as npt
@@ -282,3 +282,59 @@ class BaseVad(Vad):
                 yield from (
                     DetectedSpan(index, begin, end) for begin, end in segmenter.finish(int(stream.lengths[index]))
                 )
+
+
+class _WindowedVad(BaseVad):
+    """Trim context from overlapping windows and retain incomplete tails."""
+
+    _step_samples: ClassVar[int]
+    _window_size: ClassVar[int]
+    _window_frames: ClassVar[int]
+    _context_frames: ClassVar[int]
+    _minimum_samples: ClassVar[int]
+
+    @staticmethod
+    @abstractmethod
+    def _frame_lengths(samples: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]: ...
+
+    @abstractmethod
+    def _predict(
+        self, waveforms: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64]
+    ) -> npt.NDArray[np.float32]: ...
+
+    def _iter_probabilities(
+        self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
+    ) -> Iterator[_ProbabilityChunk]:
+        step = self._step_samples
+        window_size = self._window_size
+        context = self._context_frames
+        frames = self._window_frames
+        hop = frames - 2 * context
+        pending: npt.NDArray[np.float32] | None = None
+        pending_start = previous_end = 0
+        for start, window in stream.windows(window_size, hop * step):
+            remaining = np.maximum(stream.lengths - start, 0)
+            lengths = np.minimum(remaining, window_size)
+            width = int(lengths.max())
+            if width < self._minimum_samples:
+                probabilities = np.empty((len(lengths), 0), dtype=np.float32)
+            else:
+                probabilities = self._predict(window[:, :width], lengths)
+            left = 0 if pending is None else context
+            right = min(frames - context, probabilities.shape[1])
+            output = probabilities[:, left:right].copy()
+            if pending is not None:
+                count = min(pending.shape[1], output.shape[1])
+                output[:, :count] = np.where(
+                    (stream.lengths > previous_end)[:, None], output[:, :count], pending[:, :count]
+                )
+            valid_frames = self._frame_lengths(remaining)
+            valid = np.clip(valid_frames - left, 0, output.shape[1])
+            finished = stream.ended & (valid_frames <= right)
+            yield _ProbabilityChunk(start + left * step, step, output, valid, finished)
+            pending = probabilities[:, right:]
+            pending_start = start + right * step
+            previous_end = start + window_size
+        if pending is not None:
+            valid = np.clip(self._frame_lengths(stream.lengths) - pending_start // step, 0, pending.shape[1])
+            yield _ProbabilityChunk(pending_start, step, pending, valid)

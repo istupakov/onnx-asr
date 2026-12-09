@@ -9,11 +9,12 @@ import pytest
 
 from onnx_asr.asr import Preprocessor
 from onnx_asr.models.gigaam_vad import GigaamVad
+from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
 from onnx_asr.vad import AudioChunk, AudioStream, BaseVad
 
-ModelCase: TypeAlias = tuple[type[GigaamVad], str, int, int, list[int]]
+ModelCase: TypeAlias = tuple[type[GigaamVad | MarbleNetVad], str, int, int, list[int]]
 
 
 def create_preprocessor(name: str, implementation: str) -> Preprocessor:
@@ -36,6 +37,16 @@ def create_preprocessor(name: str, implementation: str) -> Preprocessor:
             ),
             id="gigaam",
         ),
+        pytest.param(
+            (
+                MarbleNetVad,
+                "nemo80_vad",
+                320,
+                160,
+                [0, 0, 0, 1, 1, 1, 1, 1, 2, 420, 500, 500, 500, 501, 501, 501, 840, 1001, 1250],
+            ),
+            id="marblenet",
+        ),
     ],
 )
 def model_case(request: pytest.FixtureRequest) -> ModelCase:
@@ -52,6 +63,10 @@ def model(model_case: ModelCase, implementation: str, monkeypatch: pytest.Monkey
         features = inputs["features"]
         if model_type is GigaamVad:
             return [np.full((len(features), (features.shape[2] + 3) // 4), 9, dtype=np.float32)]
+        if model_type is MarbleNetVad:
+            logits = np.zeros((len(features), (features.shape[2] + 1) // 2, 2), dtype=np.float32)
+            logits[:, :, 1] = 9
+            return [logits]
         raise ValueError(model_type)
 
     session.run.side_effect = run
@@ -131,3 +146,50 @@ def test_vad_valid_frames_and_recording_ends(model: BaseVad, model_case: ModelCa
         assert segment(audio[i : i + 1, :length], np.array([length], dtype=np.int64)) == (
             [(0, 0, int(length))] if length >= minimum else []
         )
+
+
+@pytest.mark.parametrize("model_type", [MarbleNetVad])
+@pytest.mark.parametrize("width", [317, 16001, 400000])
+def test_windowed_vad_overlap_probabilities(
+    monkeypatch: pytest.MonkeyPatch, width: int, model_type: type[MarbleNetVad]
+) -> None:
+    # A finite-context classifier makes incorrect window joins visible.
+    step = 320
+    context = 80
+    kernel = np.full(2 * context + 1, 1 / (2 * context + 1), dtype=np.float32)
+
+    def logits(features: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        scores = np.stack([np.convolve(np.pad(row, (context, context)), kernel, mode="valid") for row in features])
+        return np.stack((np.zeros_like(scores), scores), axis=-1)
+
+    def preprocessor(
+        waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        lens = model_type._frame_lengths(waveforms_lens)
+        features = waveforms[:, ::step][:, : int(lens.max())].copy()
+        features[np.arange(features.shape[1]) >= lens[:, None]] = 0
+        return features[:, None, :], lens * 2
+
+    def run(_outputs: list[str], inputs: dict[str, npt.NDArray[np.float32]]) -> list[npt.NDArray[np.float32]]:
+        features = inputs["features"][:, 0]
+        scores = logits(features)
+        return [scores]
+
+    session = Mock()
+    session.run.side_effect = run
+    monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: session)
+    model = model_type({"model": Path("unused.onnx")}, lambda _name: preprocessor, {})
+    lengths = np.array([160000, 200000, 400000], dtype=np.int64)
+    signal = np.sin(np.arange(int(lengths.max()) // step, dtype=np.float32) * 0.07)
+    audio = np.broadcast_to(np.repeat(signal, step), (len(lengths), int(lengths.max()))).copy()
+    audio[np.arange(audio.shape[1]) >= lengths[:, None]] = 0
+    features, _ = preprocessor(audio, lengths)
+    expected_logits = logits(features[:, 0])[:, :, 1]
+    expected = 1 / (1 + np.exp(-expected_logits))
+    actual: list[list[float]] = [[] for _ in lengths]
+    for block in model._iter_probabilities(AudioStream(chunks(audio, lengths, width), batch_size=len(lengths)), 16000):
+        assert block.lengths is not None
+        for i, count in enumerate(block.lengths):
+            actual[i].extend(block.probabilities[i, :count])
+    for i, count in enumerate(model_type._frame_lengths(lengths)):
+        np.testing.assert_allclose(actual[i], expected[i, :count], atol=1e-7)
