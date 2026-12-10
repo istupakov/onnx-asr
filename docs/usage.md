@@ -294,6 +294,30 @@ for result in model.recognize_segments("test.wav", spans):
     print(result.text)
 ```
 
+### Reuse VAD probabilities
+
+> [!NOTE]
+> [`VadAdapter.process()`][onnx_asr.adapters.VadAdapter.process] and
+> [`VadResult`][onnx_asr.adapters.VadResult] are experimental. Their API
+> may change in a future release.
+
+Run VAD once to get frame-level speech probabilities and apply different
+segmentation options to the same result.
+
+```py
+import onnx_asr
+
+vad = onnx_asr.load_vad("silero-vad")
+result = vad.process("test.wav")
+probabilities = result.probabilities
+segments = list(result.segment(threshold=0.5))
+segments_high_threshold = list(result.segment(threshold=0.7))
+```
+
+Frame times start at `result.first_frame_time` and advance by `result.frame_step`
+seconds. For a list of recordings, `process()` yields `(index, result)` pairs
+as recordings finish.
+
 ### Recognize supplied intervals without VAD
 
 If you already have intervals from diarization or another VAD, pass them directly to

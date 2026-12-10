@@ -10,10 +10,10 @@ import numpy.typing as npt
 from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import AudioStream, BaseVad, _ProbabilityChunk
+from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 
 
-class TenVad(BaseVad):
+class TenVad(Vad):
     """Recurrent TEN VAD using 16ms frames without pitch estimation."""
 
     def __init__(
@@ -30,9 +30,10 @@ class TenVad(BaseVad):
     def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
-    def _iter_probabilities(
+    def iter_probabilities(
         self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
-    ) -> Iterator[_ProbabilityChunk]:
+    ) -> Iterator[ProbabilityChunk]:
+        """Yield speech probabilities for successive model windows."""
         batch = len(stream.lengths)
         context: npt.NDArray[np.float32] = np.zeros((batch, 2, 41), dtype=np.float32)
         states: list[npt.NDArray[np.float32]] = [np.zeros((batch, 64), dtype=np.float32) for _ in range(4)]
@@ -55,4 +56,4 @@ class TenVad(BaseVad):
                 assert is_float32_array(state)
                 states.append(state)
             history = waveforms[:, -768:]
-            yield _ProbabilityChunk(start, 256, output.reshape(batch, 1))
+            yield ProbabilityChunk(start, 256, output.reshape(batch, 1))

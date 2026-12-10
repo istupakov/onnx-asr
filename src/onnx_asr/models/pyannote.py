@@ -10,10 +10,10 @@ import numpy.typing as npt
 from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import AudioStream, BaseVad, _ProbabilityChunk
+from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 
 
-class PyAnnoteVad(BaseVad):
+class PyAnnoteVad(Vad):
     """Windowed, batched PyAnnote segmentation-3.0 used for speech detection."""
 
     RECEPTIVE_FIELD = 991
@@ -32,9 +32,10 @@ class PyAnnoteVad(BaseVad):
     def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
-    def _iter_probabilities(
+    def iter_probabilities(
         self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
-    ) -> Iterator[_ProbabilityChunk]:
+    ) -> Iterator[ProbabilityChunk]:
+        """Yield speech probabilities for successive model windows."""
         window_size = 10 * sample_rate
         # Keep adjacent windows on the same prediction grid (approximately 5s).
         hop_frames = 5 * sample_rate // self.STRIDE
@@ -68,9 +69,9 @@ class PyAnnoteVad(BaseVad):
                     pending * (1 - blend) + probabilities[:, :overlap] * blend,
                     pending,
                 )
-            yield _ProbabilityChunk(start + offset, self.STRIDE, probabilities[:, :hop_frames])
+            yield ProbabilityChunk(start + offset, self.STRIDE, probabilities[:, :hop_frames])
             pending = probabilities[:, hop_frames:]
             pending_start = start + hop_size + offset
             previous_end = start + window_size
         if pending is not None:
-            yield _ProbabilityChunk(pending_start, self.STRIDE, pending)
+            yield ProbabilityChunk(pending_start, self.STRIDE, pending)

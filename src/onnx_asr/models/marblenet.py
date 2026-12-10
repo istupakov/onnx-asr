@@ -10,10 +10,10 @@ import numpy.typing as npt
 from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import _WindowedVad
+from onnx_asr.vad import WindowedVad
 
 
-class MarbleNetVad(_WindowedVad):
+class MarbleNetVad(WindowedVad):
     """Frame VAD with overlapping windows and context trimming."""
 
     _step_samples: ClassVar[int] = 320

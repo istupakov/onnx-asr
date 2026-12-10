@@ -18,7 +18,16 @@ from onnx_asr.asr import Asr, TimestampedResult
 from onnx_asr.preprocessors.resampler import Resampler
 from onnx_asr.se import SpeakerEmbedding
 from onnx_asr.utils import SampleRates, pad_list, read_wav_files
-from onnx_asr.vad import AudioChunk, AudioStream, DetectedSpan, SegmentationOptions, Vad
+from onnx_asr.vad import (
+    AudioChunk,
+    AudioStream,
+    DetectedSpan,
+    SegmentationOptions,
+    Vad,
+    VadFrameChunk,
+    iter_vad_frames,
+    segment_chunks,
+)
 
 
 @dataclass
@@ -387,6 +396,81 @@ class TimestampedResultsAsrAdapter(AsrAdapter[TimestampedResult, TimestampedSegm
         return self.asr.recognize_batch(waveforms, waveforms_len, need_logprobs=True, **kwargs)
 
 
+@dataclass(frozen=True, eq=False)
+class VadResult:
+    """Speech probabilities for one recording.
+
+    Experimental. This API may change in a future release.
+    """
+
+    probabilities: npt.NDArray[np.float32]
+    """One-dimensional array of speech probabilities in frame order, empty if there are no frames."""
+
+    duration: float
+    """Duration of the original recording in seconds."""
+
+    _sample_rate: Literal[8_000, 16_000]
+    _first_sample: int
+    _step_samples: int | None
+    _end_sample: int
+
+    @property
+    def first_frame_time(self) -> float | None:
+        """Time of the first frame in seconds from the recording start, or None if there are no frames."""
+        return None if self._step_samples is None else self._first_sample / self._sample_rate
+
+    @property
+    def frame_step(self) -> float | None:
+        """Time between frames in seconds, or None if there are no frames."""
+        return None if self._step_samples is None else self._step_samples / self._sample_rate
+
+    def segment(self, **kwargs: Unpack[SegmentationOptions]) -> Iterator[tuple[float, float]]:
+        """Yield speech intervals [start, end) in seconds from the recording start.
+
+        Each call uses the current values in `probabilities`, so you can apply
+        different segmentation options to the same VAD result.
+
+        Args:
+            **kwargs: Segmentation options.
+
+        """
+        chunk = VadFrameChunk(
+            self._first_sample,
+            self._step_samples,
+            self.probabilities[None, :],
+            np.array([self.probabilities.size], dtype=np.int64),
+            np.array([self._end_sample], dtype=np.int64),
+        )
+        for _, start, end in segment_chunks((chunk,), self._sample_rate, batch_size=1, **kwargs):
+            yield start / self._sample_rate, min(end / self._sample_rate, self.duration)
+
+
+def _collect_vad_results(
+    chunks: Iterator[VadFrameChunk],
+    sample_rate: Literal[8_000, 16_000],
+    durations: list[float],
+) -> Iterator[tuple[int, VadResult]]:
+    parts: list[list[npt.NDArray[np.float32]]] = [[] for _ in durations]
+    first_samples = [0] * len(durations)
+    steps: list[int | None] = [None] * len(durations)
+    for chunk in chunks:
+        for index, (count, end) in enumerate(zip(chunk.valid_frames, chunk.end_samples, strict=True)):
+            if count:
+                if not parts[index]:
+                    first_samples[index] = chunk.start_sample
+                    steps[index] = chunk.step_samples
+                parts[index].append(chunk.probabilities[index, :count].copy())
+            if end >= 0:
+                probabilities = np.concatenate(parts[index]) if parts[index] else np.empty(0, dtype=np.float32)
+                parts[index].clear()
+                yield (
+                    index,
+                    VadResult(
+                        probabilities, durations[index], sample_rate, first_samples[index], steps[index], int(end)
+                    ),
+                )
+
+
 class VadAdapter:
     """Voice activity detection for WAV files and NumPy waveforms."""
 
@@ -404,6 +488,73 @@ class VadAdapter:
     @cached_property
     def _resampler(self) -> Resampler:
         return self._resampler_factory(self.vad.supported_sample_rates[0])
+
+    def _prepare_batch(self, batch: _AudioBatch) -> tuple[AudioStream, Literal[8_000, 16_000], list[float]]:
+        audio, input_lengths, input_rate = batch
+        if input_rate in self.vad.supported_sample_rates:
+            rate, lengths = input_rate, input_lengths
+        else:
+            rate = self.vad.supported_sample_rates[0]
+            audio, lengths = self._resampler(audio, input_lengths, input_rate)
+        durations = [int(length) / input_rate for length in input_lengths]
+        return AudioStream((AudioChunk(audio, lengths),), batch_size=len(audio)), rate, durations
+
+    @overload
+    def process(
+        self,
+        waveform: str | Path | npt.NDArray[np.float32],
+        *,
+        sample_rate: SampleRates = 16_000,
+        channel: int | Literal["mean"] | None = None,
+        batch_size: int | None = 1,
+    ) -> VadResult: ...
+
+    @overload
+    def process(
+        self,
+        waveform: list[str | Path | npt.NDArray[np.float32]],
+        *,
+        sample_rate: SampleRates = 16_000,
+        channel: int | Literal["mean"] | None = None,
+        batch_size: int | None = 1,
+    ) -> Iterator[tuple[int, VadResult]]: ...
+
+    def process(
+        self,
+        waveform: str | Path | npt.NDArray[np.float32] | list[str | Path | npt.NDArray[np.float32]],
+        *,
+        sample_rate: SampleRates = 16_000,
+        channel: int | Literal["mean"] | None = None,
+        batch_size: int | None = 1,
+    ) -> VadResult | Iterator[tuple[int, VadResult]]:
+        """Collect speech probabilities for each recording.
+
+        Experimental. This API may change in a future release.
+
+        Args:
+            waveform: A WAV path, a float32 NumPy waveform, or a list of these.
+            sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
+            channel: Channel index, "mean" to average channels, or None to require mono audio.
+            batch_size: Maximum number of recordings per VAD batch. None means no size limit.
+
+        Returns:
+            The result for one recording, or a lazy iterator of (index, result) pairs for a list.
+                Results are yielded as recordings finish. The index is the recording's zero-based
+                position in the input list. Recordings without any frames yield an empty result.
+
+        """
+        batches = read_wav_files(waveform, sample_rate, channel, batch_size=batch_size)
+
+        def process_batches() -> Iterator[tuple[int, VadResult]]:
+            offset = 0
+            for batch in batches:
+                stream, rate, durations = self._prepare_batch(batch)
+                for index, result in _collect_vad_results(iter_vad_frames(self.vad, stream, rate), rate, durations):
+                    yield offset + index, result
+                offset += len(durations)
+
+        results = process_batches()
+        return results if isinstance(waveform, list) else next(results)[1]
 
     @overload
     def segment(
@@ -467,19 +618,13 @@ class VadAdapter:
 
         def segment_batches() -> Iterator[tuple[int, tuple[float, float]]]:
             offset = 0
-            for audio, input_lengths, input_rate in batches:
-                rate = self.vad.supported_sample_rates[0]
-                lengths = input_lengths
-                if input_rate in self.vad.supported_sample_rates:
-                    rate = input_rate
-                else:
-                    audio, lengths = self._resampler(audio, lengths, input_rate)
-                for index, start, end in self.vad.segment(
-                    AudioStream((AudioChunk(audio, lengths),), batch_size=len(audio)), rate, **kwargs
+            for batch in batches:
+                stream, rate, durations = self._prepare_batch(batch)
+                for index, start, end in segment_chunks(
+                    iter_vad_frames(self.vad, stream, rate), rate, batch_size=len(durations), **kwargs
                 ):
-                    duration = int(input_lengths[index]) / input_rate
-                    yield offset + index, (start / rate, min(end / rate, duration))
-                offset += len(lengths)
+                    yield offset + index, (start / rate, min(end / rate, durations[index]))
+                offset += len(durations)
 
         intervals = segment_batches()
         return intervals if isinstance(waveform, list) else (interval for _, interval in intervals)
@@ -623,8 +768,9 @@ class _VadAsrAdapter(Generic[R, S]):
             offset = 0
             for batch in batches:
                 audio, lengths = self.resampler(*batch)
-                for index, start, end in self.vad.segment(
-                    AudioStream((AudioChunk(audio, lengths),), batch_size=len(audio)), rate, **vad_options
+                stream = AudioStream((AudioChunk(audio, lengths),), batch_size=len(audio))
+                for index, start, end in segment_chunks(
+                    iter_vad_frames(self.vad, stream, rate), rate, batch_size=len(audio), **vad_options
                 ):
                     yield DetectedSpan(offset + index, start, end), audio[index, start:end]
                 offset += len(lengths)

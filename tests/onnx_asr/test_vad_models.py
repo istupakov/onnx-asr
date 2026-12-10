@@ -14,7 +14,7 @@ from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.ten import TenVad
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
-from onnx_asr.vad import AudioChunk, AudioStream, BaseVad
+from onnx_asr.vad import AudioChunk, AudioStream, Vad, iter_vad_frames, segment_chunks
 
 ModelCase: TypeAlias = tuple[type[GigaamVad | MarbleNetVad | FireRedVad], str, int, int, list[int]]
 
@@ -67,7 +67,7 @@ def model_case(request: pytest.FixtureRequest) -> ModelCase:
 
 
 @pytest.fixture
-def model(model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch) -> BaseVad:
+def model(model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch) -> Vad:
     model_type, name, _, _, _ = model_case
     session = Mock()
 
@@ -101,7 +101,7 @@ def chunks(audio: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64], width
 
 
 @pytest.mark.parametrize("width", [317, 16001, 400000])
-def test_vad_valid_frames_and_recording_ends(model: BaseVad, model_case: ModelCase, width: int) -> None:
+def test_vad_valid_frames_and_recording_ends(model: Vad, model_case: ModelCase, width: int) -> None:
     _, _, step, minimum, expected_counts = model_case
     lengths = np.array(
         [
@@ -131,22 +131,24 @@ def test_vad_valid_frames_and_recording_ends(model: BaseVad, model_case: ModelCa
     audio = np.full((len(lengths), int(lengths.max())), 0.1, dtype=np.float32)
     counts = np.zeros(len(lengths), dtype=np.int64)
     finished = np.zeros(len(lengths), dtype=np.bool_)
-    for block in model._iter_probabilities(AudioStream(chunks(audio, lengths, width), batch_size=len(lengths)), 16000):
-        assert block.lengths is not None
-        active = block.lengths > 0
+    for block in model.iter_probabilities(AudioStream(chunks(audio, lengths, width), batch_size=len(lengths)), 16000):
+        assert block.valid_frames is not None
+        active = block.valid_frames > 0
         np.testing.assert_array_equal(counts[active], np.full(int(active.sum()), block.start_sample // step))
-        counts += block.lengths
-        if block.finished is not None:
-            finished |= block.finished
+        counts += block.valid_frames
+        if block.last_chunk is not None:
+            finished |= block.last_chunk
     np.testing.assert_array_equal(counts, expected_counts)
     if isinstance(model, GigaamVad):
         assert finished.all()
 
     def segment(rows: npt.NDArray[np.float32], lens: npt.NDArray[np.int64]) -> list[tuple[int, int, int]]:
+        stream = AudioStream(chunks(rows, lens, width), batch_size=len(lens))
         return list(
-            model.segment(
-                AudioStream(chunks(rows, lens, width), batch_size=len(lens)),
+            segment_chunks(
+                iter_vad_frames(model, stream, 16000),
                 16000,
+                batch_size=len(lens),
                 min_speech_duration_ms=0,
                 speech_pad_ms=0,
                 max_speech_duration_s=30,
@@ -202,9 +204,9 @@ def test_windowed_vad_overlap_probabilities(
     expected_logits = logits(features[:, :, 0] if firered else features[:, 0])[:, :, 1]
     expected = 1 / (1 + np.exp(-expected_logits))
     actual: list[list[float]] = [[] for _ in lengths]
-    for block in model._iter_probabilities(AudioStream(chunks(audio, lengths, width), batch_size=len(lengths)), 16000):
-        assert block.lengths is not None
-        for i, count in enumerate(block.lengths):
+    for block in model.iter_probabilities(AudioStream(chunks(audio, lengths, width), batch_size=len(lengths)), 16000):
+        assert block.valid_frames is not None
+        for i, count in enumerate(block.valid_frames):
             actual[i].extend(block.probabilities[i, :count])
     for i, count in enumerate(model_type._frame_lengths(lengths)):
         np.testing.assert_allclose(actual[i], expected[i, :count], atol=1e-7)
@@ -236,10 +238,10 @@ def ten_audio() -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
 
 
 def ten_probabilities(
-    model: BaseVad, audio: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64], width: int
+    model: Vad, audio: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64], width: int
 ) -> npt.NDArray[np.float32]:
     stream = AudioStream(chunks(audio, lengths, width), batch_size=len(lengths))
-    values = [block.probabilities for block in model._iter_probabilities(stream, 16000)]
+    values = [block.probabilities for block in model.iter_probabilities(stream, 16000)]
     return np.concatenate(values, axis=1)
 
 
@@ -273,7 +275,7 @@ def test_ten_batch_and_state(
     for row, length in enumerate(lengths):
         if length == 0:
             stream = AudioStream([], batch_size=1)
-            assert list(model._iter_probabilities(stream, 16000)) == []
+            assert list(model.iter_probabilities(stream, 16000)) == []
             continue
         single = ten_probabilities(model, audio[row : row + 1, :length], np.array([length], dtype=np.int64), width)
         np.testing.assert_allclose(single[0], expected[row, : single.shape[1]], atol=1e-4, rtol=1e-4)
