@@ -141,6 +141,13 @@ def read_wav(filename: str) -> tuple[npt.NDArray[np.float32], int]:
     """
     with wave.open(filename, mode="rb") as f:
         data = f.readframes(f.getnframes())
+        if len(data) < f.getnframes() * f.getsampwidth() * f.getnchannels():
+            msg = (
+                f"Truncated WAV data: the header declares {f.getnframes()} frames "
+                f"({f.getsampwidth() * f.getnchannels()} bytes each), "
+                f"but the file holds only {len(data)} bytes of sample data."
+            )
+            raise AudioLoadingError(msg)
         if sys.version_info >= (3, 15) and f.getformat() == wave.WAVE_FORMAT_IEEE_FLOAT:
             sample_width = f.getsampwidth()
             if sample_width not in (4, 8):
