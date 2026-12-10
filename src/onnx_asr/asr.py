@@ -18,7 +18,11 @@ S = TypeVar("S")
 
 @dataclass
 class TimestampedResult:
-    """Timestamped recognition result."""
+    """Recognition result with optional token-level details.
+
+    Tokens, start and end timestamps, and log probabilities can each be None
+    when the model does not provide them.
+    """
 
     text: str
     """Recognized text."""

@@ -1,17 +1,15 @@
-"""Adapters for speech recognition, voice activity detection, and speaker embeddings.
-
-Supported WAV formats are PCM_U8, PCM_16, PCM_24, and PCM_32.
-"""
+"""Adapters for speech recognition, voice activity detection, and speaker embeddings."""
 
 from __future__ import annotations
 
+import wave  # noqa: F401 - Used in exception docstrings.
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import islice
 from pathlib import Path
-from typing import Generic, Literal, TypedDict, TypeVar, Unpack, cast, overload
+from typing import Generic, Literal, TypeAlias, TypedDict, TypeVar, Unpack, cast, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -42,7 +40,8 @@ class TimestampedSegmentResult(TimestampedResult, SegmentResult):
 
 R = TypeVar("R")
 S = TypeVar("S", bound=SegmentResult)
-_TimeSpans = Iterable[tuple[float, float]]
+TimeSpans: TypeAlias = Iterable[tuple[float, float]]
+"""An iterable of half-open `[start, end)` intervals in seconds from the start of a recording."""
 _AudioBatch = tuple[npt.NDArray[np.float32], npt.NDArray[np.int64], SampleRates]
 _Segment = tuple[DetectedSpan, npt.NDArray[np.float32]]
 
@@ -61,7 +60,7 @@ class RecognizeOptions(TypedDict, total=False):
     """
 
 
-def _sample_spans(spans: _TimeSpans, rate: int, duration: float) -> Iterator[tuple[int, int]]:
+def _sample_spans(spans: TimeSpans, rate: int, duration: float) -> Iterator[tuple[int, int]]:
     for start, end in spans:
         if not 0 <= start < end <= duration:
             msg = f"Invalid segment ({start}, {end}) for audio of duration {duration} seconds."
@@ -144,7 +143,7 @@ class AsrAdapter(ABC, Generic[R, S]):
         """Recognize speech in one or more recordings.
 
         Args:
-            waveform: A PCM WAV path, a float32 NumPy waveform, or a list of these.
+            waveform: A WAV path, a float32 NumPy waveform, or a list of these.
             sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
             channel: Channel index, "mean" to average channels, or None to require mono audio.
             batch_size: For list input, a positive limit on recordings per ASR batch.
@@ -152,15 +151,18 @@ class AsrAdapter(ABC, Generic[R, S]):
 
         Returns:
             A result for one recording, or results in input order for a list of recordings.
-            For list input, returns a list if batch_size is None and an iterator otherwise.
+                For list input, returns a list if batch_size is None and an iterator otherwise.
+                When an iterator is returned, audio loading errors may be raised during iteration.
 
         Raises:
             TypeError: A batch size was supplied for a single recording.
             ValueError: The batch size is not positive.
+            IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
-            FileNotFoundError: A WAV file does not exist.
-            wave.Error: A WAV file cannot be decoded by the WAV reader.
+            FileNotFoundError: The WAV file does not exist.
+            EOFError: The WAV file ends before its header can be read.
+            wave.Error: The WAV file cannot be decoded.
             OSError: Another I/O error occurs.
 
         """
@@ -200,7 +202,7 @@ class AsrAdapter(ABC, Generic[R, S]):
     def recognize_segments(
         self,
         waveform: str | Path | npt.NDArray[np.float32],
-        segments: _TimeSpans,
+        segments: TimeSpans,
         *,
         sample_rate: SampleRates = 16_000,
         channel: int | Literal["mean"] | None = None,
@@ -213,7 +215,7 @@ class AsrAdapter(ABC, Generic[R, S]):
     def recognize_segments(
         self,
         waveform: list[str | Path | npt.NDArray[np.float32]],
-        segments: Sequence[_TimeSpans],
+        segments: Sequence[TimeSpans],
         *,
         sample_rate: SampleRates = 16_000,
         channel: int | Literal["mean"] | None = None,
@@ -225,7 +227,7 @@ class AsrAdapter(ABC, Generic[R, S]):
     def recognize_segments(
         self,
         waveform: str | Path | npt.NDArray[np.float32] | list[str | Path | npt.NDArray[np.float32]],
-        segments: _TimeSpans | Sequence[_TimeSpans],
+        segments: TimeSpans | Sequence[TimeSpans],
         *,
         sample_rate: SampleRates = 16_000,
         channel: int | Literal["mean"] | None = None,
@@ -237,9 +239,10 @@ class AsrAdapter(ABC, Generic[R, S]):
 
         Intervals must fit within the original recording. They are kept in input order and are not merged.
         Returned boundaries are rounded to sample times.
+        Audio loading errors may be raised while consuming the iterator.
 
         Args:
-            waveform: A PCM WAV path, a float32 NumPy waveform, or a list of these.
+            waveform: A WAV path, a float32 NumPy waveform, or a list of these.
             segments: [start, end) intervals in seconds from the start of the recording.
                       For a batch, supply one iterable of intervals per recording, in input order.
             sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
@@ -250,16 +253,18 @@ class AsrAdapter(ABC, Generic[R, S]):
 
         Returns:
             Iterator of segment results for one recording, or of (index, result) pairs for a batch.
-            The index is the recording's zero-based position in the input list.
-            Recordings without supplied intervals yield no results.
+                The index is the recording's zero-based position in the input list.
+                Recordings without supplied intervals yield no results.
 
         Raises:
             ValueError: A batch size is not positive, the number of interval groups does not match the recordings,
                         or an interval is out of bounds or contains no samples.
+            IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
-            FileNotFoundError: A WAV file does not exist.
-            wave.Error: A WAV file cannot be decoded by the WAV reader.
+            FileNotFoundError: The WAV file does not exist.
+            EOFError: The WAV file ends before its header can be read.
+            wave.Error: The WAV file cannot be decoded.
             OSError: Another I/O error occurs.
 
         """
@@ -267,12 +272,12 @@ class AsrAdapter(ABC, Generic[R, S]):
             msg = "The number of segments per batch must be positive."
             raise ValueError(msg)
         if isinstance(waveform, list):
-            groups = cast(Sequence[_TimeSpans], segments)
+            groups = cast(Sequence[TimeSpans], segments)
             if len(groups) != len(waveform):
                 msg = f"Expected {len(waveform)} segment groups, got {len(groups)}."
                 raise ValueError(msg)
         else:
-            groups = (cast(_TimeSpans, segments),)
+            groups = (cast(TimeSpans, segments),)
 
         batches = read_wav_files(waveform, sample_rate, channel, batch_size=read_batch_size)
         if isinstance(waveform, list) and not waveform:
@@ -324,7 +329,7 @@ class TextResultsAsrAdapter(AsrAdapter[str, SegmentResult]):
         return SegmentResult(start, end, result)
 
     def with_timestamps(self) -> TimestampedResultsAsrAdapter:
-        """Enable token timestamps.
+        """Return detailed recognition results with token timestamps when available.
 
         Returns:
             An adapter that returns timestamped recognition results.
@@ -434,9 +439,10 @@ class VadAdapter:
         """Return speech intervals [start, end) in seconds from the start of each recording.
 
         Intervals are ordered within a recording; results from different recordings may interleave.
+        Audio loading errors may be raised while consuming the iterator.
 
         Args:
-            waveform: A PCM WAV path, a float32 NumPy waveform, or a list of these.
+            waveform: A WAV path, a float32 NumPy waveform, or a list of these.
             sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
             channel: Channel index, "mean" to average channels, or None to require mono audio.
             batch_size: Maximum number of recordings per VAD batch. None means no size limit.
@@ -444,14 +450,16 @@ class VadAdapter:
 
         Returns:
             Iterator of (start, end) pairs for one recording, or of (index, (start, end)) pairs for a batch.
-            The index is the recording's zero-based position in the input list.
-            Recordings without detected speech yield no intervals.
+                The index is the recording's zero-based position in the input list.
+                Recordings without detected speech yield no intervals.
 
         Raises:
             ValueError: The batch size is not positive.
+            IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
-            FileNotFoundError: A WAV file does not exist.
-            wave.Error: A WAV file cannot be decoded by the WAV reader.
+            FileNotFoundError: The WAV file does not exist.
+            EOFError: The WAV file ends before its header can be read.
+            wave.Error: The WAV file cannot be decoded.
             OSError: Another I/O error occurs.
 
         """
@@ -478,7 +486,7 @@ class VadAdapter:
 
 
 class VadRecognizeOptions(RecognizeOptions, SegmentationOptions):
-    """Options for an individual VAD-assisted recognition call."""
+    """ASR options and per-call overrides of the default VAD segmentation options."""
 
 
 class _VadAsrAdapter(Generic[R, S]):
@@ -553,11 +561,12 @@ class _VadAsrAdapter(Generic[R, S]):
     ) -> Iterator[S] | Iterator[tuple[int, S]]:
         """Recognize speech intervals detected by VAD.
 
-        Results from different recordings may interleave.
+        With the default vad_batch_size of 1, results follow the input recording order.
+        Results can interleave when a VAD batch contains multiple recordings.
         Audio loading errors may be raised while consuming the iterator.
 
         Args:
-            waveform: A PCM WAV path, a float32 NumPy waveform, or a list of these.
+            waveform: A WAV path, a float32 NumPy waveform, or a list of these.
             sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
             channel: Channel index, "mean" to average channels, or None to require mono audio.
             batch_size: Maximum number of segments per ASR call, across recordings.
@@ -566,15 +575,17 @@ class _VadAsrAdapter(Generic[R, S]):
 
         Returns:
             Iterator of segment results for one recording, or of (index, result) pairs for a batch.
-            The index is the recording's zero-based position in the input list.
-            Recordings without detected speech yield no results.
+                The index is the recording's zero-based position in the input list.
+                Recordings without detected speech yield no results.
 
         Raises:
             ValueError: A batch size is not positive.
+            IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
-            FileNotFoundError: A WAV file does not exist.
-            wave.Error: A WAV file cannot be decoded by the WAV reader.
+            FileNotFoundError: The WAV file does not exist.
+            EOFError: The WAV file ends before its header can be read.
+            wave.Error: The WAV file cannot be decoded.
             OSError: Another I/O error occurs.
 
         """
@@ -628,7 +639,7 @@ class SegmentResultsAsrAdapter(_VadAsrAdapter[str, SegmentResult]):
     _direct_type = TextResultsAsrAdapter
 
     def with_timestamps(self) -> TimestampedSegmentResultsAsrAdapter:
-        """Enable token timestamps without changing VAD settings.
+        """Include token timestamps when available, keeping the current VAD settings.
 
         Returns:
             A VAD-assisted adapter that returns segments with token timestamps.
@@ -675,7 +686,7 @@ class SeAdapter:
         """Compute a speaker embedding for each recording.
 
         Args:
-            waveform: A PCM WAV path, a float32 NumPy waveform, or a list of these.
+            waveform: A WAV path, a float32 NumPy waveform, or a list of these.
             sample_rate: Input sample rate for all NumPy waveforms. WAV files use their own rates.
             channel: Channel index, "mean" to average channels, or None to require mono audio.
 
@@ -685,8 +696,8 @@ class SeAdapter:
 
         Raises:
             utils.AudioLoadingError: An audio input is invalid.
-            FileNotFoundError: A WAV file does not exist.
-            wave.Error: A WAV file cannot be decoded by the WAV reader.
+            FileNotFoundError: The WAV file does not exist.
+            wave.Error: The WAV file cannot be decoded.
             OSError: Another I/O error occurs.
 
         """

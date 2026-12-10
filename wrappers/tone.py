@@ -1,4 +1,4 @@
-"""Wrapper for GigaAM models."""
+"""Wrapper for T-One ASR."""
 
 from collections.abc import Iterator
 from typing import Any, Literal

@@ -132,7 +132,7 @@ def load_vad(
         resampler_config: ONNX options for resampling.
 
     Returns:
-        Loaded VAD model.
+        VAD adapter.
 
     Raises:
         utils.ModelLoadingError: Model loading error (onnx-asr specific).

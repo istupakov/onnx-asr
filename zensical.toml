@@ -8,21 +8,25 @@ repo_name = "istupakov/onnx-asr"
 repo_url = "https://github.com/istupakov/onnx-asr/"
 
 watch = ["README.md"]
+exclude_docs = "_hooks/"
 
 nav = [
   { "Introduction" = "index.md" },
   { "Docs" = [
     { "Installation" = "installation.md" },
     { "Usage" = "usage.md" },
+    { "Inference Configuration" = "inference-configuration.md" },
+    { "Privacy and Offline Use" = "privacy.md" },
+    { "Supported Models" = "supported-models.md" },
     { "Community Models" = "community-models.md" },
     { "Benchmarks" = "benchmarks.md" },
+    { "Comparison with Original Implementations" = "comparison.md" },
+    { "ONNX Export" = "conversion.md" },
     { "Troubleshooting" = "troubleshooting.md" },
-    { "Comparison" = "comparison.md" },
-    { "Conversion" = "conversion.md" },
     { "License" = "license.md" },
   ] },
   { "Demo" = "demo.md" },
-  { "Reference" = "reference.md" },
+  { "API Reference" = "reference.md" },
   { "Release Notes" = "release-notes.md" },
 ]
 
@@ -96,12 +100,18 @@ toc.slugify.kwds.case = "lower"
 
 [project.plugins.llmstxt]
 full_output = "llms-full.txt"
+preprocess = "docs/_hooks/llms_preprocess.py"
 
 [project.plugins.llmstxt.sections]
-"Getting started" = ["index.md", "installation.md", "usage.md"]
-"Models and performance" = ["community-models.md", "benchmarks.md", "comparison.md"]
-"Guides" = ["troubleshooting.md", "conversion.md"]
-"API reference" = ["reference.md"]
+"Getting Started" = ["index.md", "installation.md", "usage.md"]
+"Configuration and Troubleshooting" = ["inference-configuration.md", "privacy.md", "troubleshooting.md"]
+"Models" = [
+  { "supported-models.md" = "Supported ASR and VAD model names, languages, and export variants." },
+  { "community-models.md" = "Third-party ONNX exports and model collections." },
+]
+"API Reference" = ["reference.md"]
+"ONNX Export" = ["conversion.md"]
+"Speed and Accuracy" = ["benchmarks.md", "comparison.md"]
 "License" = ["license.md"]
 
 [project.plugins.mkdocstrings.handlers.python]
@@ -131,4 +141,4 @@ show_signature_annotations = true
 show_signature_type_parameters = true
 backlinks = "tree"
 merge_init_into_class = true
-extensions = ["unpack_typeddict"]
+extensions = ["docs/_hooks/unpack_typeddict.py:UnpackVadRecognizeOptions"]

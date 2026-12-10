@@ -21,25 +21,23 @@
 
 Key features of **onnx-asr** include:
 
-* Supports many modern ASR [models](https://istupakov.github.io/onnx-asr/usage/#supported-model-names)
-* Runs on a wide range of devices, from small IoT/edge devices to servers with powerful GPUs ([benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/))
-* Runs on x86 and Arm systems with Windows, Linux, or macOS
+* Runs speech recognition on-device
+* Supports many modern ASR [models](https://istupakov.github.io/onnx-asr/supported-models/#supported-model-names) and loads them from Hugging Face or local directories, including quantized versions
+* Supports custom ONNX exports (see the [Conversion Guide](https://istupakov.github.io/onnx-asr/conversion/))
+* Accepts PCM WAV files or NumPy arrays, with built-in file reading and resampling
+* Supports batch processing
+* Supports long-form recognition using [voice activity detection (VAD)](https://istupakov.github.io/onnx-asr/usage/#vad-voice-activity-detection)
+* Returns token-level timestamps and log probabilities on request
+* Runs on x86 and Arm systems with Windows, Linux, or macOS, from small IoT/edge devices to servers with powerful GPUs ([benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/))
 * Supports [hardware acceleration](https://istupakov.github.io/onnx-asr/installation/#hardware-acceleration) via CUDA/TensorRT, CoreML/MLX, ROCm/MIGraphX, OpenVINO, DirectML, and WebGPU
 * Supports NumPy 1.23.5 through 2.x and Python 3.11–3.14
-* Loads models from Hugging Face or local directories, including quantized versions
-* Accepts PCM WAV files or NumPy arrays, with built-in file reading and resampling
-* Supports custom models (see the [Conversion Guide](https://istupakov.github.io/onnx-asr/conversion/) for instructions)
-* Supports batch processing
-* Supports long-form recognition using [VAD](https://istupakov.github.io/onnx-asr/usage/#vad-voice-activity-detection) (Voice Activity Detection)
-* Can return token-level timestamps and log probabilities
-* Provides a fully typed and well-documented [Python API](https://istupakov.github.io/onnx-asr/reference/)
-* Provides a simple command-line interface ([CLI](https://istupakov.github.io/onnx-asr/usage/#cli))
+* Provides a fully typed and documented [Python API](https://istupakov.github.io/onnx-asr/reference/) and a simple [CLI](https://istupakov.github.io/onnx-asr/usage/#cli)
 
 ### Model Highlights
 
 * NeMo: **Parakeet [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) (En) / [v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (Multilingual)**, **Canary [v1](https://huggingface.co/istupakov/canary-1b-flash-onnx)/[v2](https://huggingface.co/istupakov/canary-1b-v2-onnx) (Multilingual)**
 * GigaAM: **GigaAM [v2](https://huggingface.co/istupakov/gigaam-v2-onnx)/[v3](https://huggingface.co/istupakov/gigaam-v3-onnx)/[v4](https://huggingface.co/istupakov/gigaam-v4-onnx) (Ru)**, **GigaAM Multilingual [v1](https://huggingface.co/istupakov/gigaam-multilingual-ctc-onnx)/[v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)**
-* Community Parakeet adaptations: **[Orukeet](https://istupakov.github.io/onnx-asr/community-models/#orukeet)** and **[Fluid Speech Pro](https://istupakov.github.io/onnx-asr/community-models/#fluid-speech-pro)**
+* [Community Parakeet adaptations](https://istupakov.github.io/onnx-asr/supported-models/#parakeet-based-models): **Orukeet**, **Fluid Speech Pro**
 
 > [!TIP]
 > Try the onnx-asr demo on Hugging Face Spaces:
@@ -54,7 +52,7 @@ Install onnx-asr for CPU inference with Hugging Face model downloads:
 pip install "onnx-asr[cpu,hub]"
 ```
 
-Load a model and recognize a PCM WAV file:
+Transcribe a short PCM WAV file:
 ```py
 import onnx_asr
 
@@ -65,16 +63,13 @@ model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
 print(model.recognize("test.wav"))
 ```
 
-> [!WARNING]
-> Most models comfortably handle 20–30-second audio segments; longer inputs depend on the model and available memory. For long recordings, use [VAD](https://istupakov.github.io/onnx-asr/usage/#vad-voice-activity-detection). See [audio length guidelines](https://istupakov.github.io/onnx-asr/troubleshooting/#common-issues) for details.
-
-For more examples, see the [Usage Guide](https://istupakov.github.io/onnx-asr/usage/).
-
-See the [Installation Guide](https://istupakov.github.io/onnx-asr/installation/) for more installation options and system requirements. For GPU setup, see [Hardware Acceleration](https://istupakov.github.io/onnx-asr/installation/#hardware-acceleration).
+- **Audio and examples:** See the [Usage Guide](https://istupakov.github.io/onnx-asr/usage/), including [VAD for long recordings](https://istupakov.github.io/onnx-asr/usage/#vad-voice-activity-detection).
+- **Installation and GPU setup:** See [Installation](https://istupakov.github.io/onnx-asr/installation/) for requirements and hardware setup, and [Inference Configuration](https://istupakov.github.io/onnx-asr/inference-configuration/) for providers, session options, and quantization.
+- **Offline setup:** See [Privacy and Offline Use](https://istupakov.github.io/onnx-asr/privacy/) to learn how to run fully offline.
 
 ## Supported Model Architectures
 
-The package supports the following modern ASR model architectures. See [supported model names](https://istupakov.github.io/onnx-asr/usage/#supported-model-names) for a complete list and the [model comparison](https://istupakov.github.io/onnx-asr/comparison/) for comparisons with the original implementations.
+The package supports the following modern ASR model architectures. See [supported model names](https://istupakov.github.io/onnx-asr/supported-models/#supported-model-names) for a complete list and the [model comparison](https://istupakov.github.io/onnx-asr/comparison/) for comparisons with the original implementations.
 
 * NVIDIA NeMo QuartzNet/Jasper/Conformer/FastConformer/Parakeet/Canary (with CTC, RNN-T, TDT, and Transformer decoders)
 * GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2 (with CTC and RNN-T decoders, including E2E versions)
@@ -84,6 +79,10 @@ The package supports the following modern ASR model architectures. See [supporte
 * OpenAI Whisper
 
 The package provides model-specific audio preprocessing and greedy decoding alongside ONNX inference.
+
+## Supported VAD Models
+
+Supported VAD models include Silero (the default), GigaAM VAD, NeMo MarbleNet, FireRed VAD, TEN VAD, and pyannote Segmentation 3.0. See the [VAD model catalog](https://istupakov.github.io/onnx-asr/supported-models/#supported-vad-names) for model names and download links.
 
 ## Community Models
 
@@ -98,7 +97,7 @@ The Hugging Face community publishes additional onnx-asr-compatible language fin
 | NeMo Parakeet v2/v3   | 36      | 1.0     | 57      | 320         |
 | NeMo Canary v2        | 8       | N/A     | 21      | 36          |
 | GigaAM v2/v3/v4 CTC   | 55      | 1.6     | 84      | 1370        |
-| GigaAM v2/v3/v4 RNN-T | 38      | 1.5     | 40      | 122/166(v4) |
+| GigaAM v2/v3/v4 RNN-T | 38      | 1.5     | 40      | 122–166     |
 
 See the [Benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/) page for detailed performance benchmarks.
 
