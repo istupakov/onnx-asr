@@ -1,3 +1,4 @@
+import struct
 import sys
 from pathlib import Path
 from typing import Literal, get_args
@@ -7,6 +8,7 @@ import pytest
 import soundfile as sf
 
 from onnx_asr.utils import (
+    AudioLoadingError,
     SampleRates,
     SupportedOnlyMonoAudioError,
     WrongDataTypeError,
@@ -144,3 +146,16 @@ def test_read_wav_files_wrong_sample_rate_error(tmp_path: Path) -> None:
 
     with pytest.raises(WrongSampleRateError):
         next(read_wav_files([file], 16_000))
+
+
+def test_read_wav_truncated_raises_audio_loading_error(tmp_path: Path) -> None:
+    """A WAV whose fmt chunk claims more frames than the data chunk holds raises AudioLoadingError (#170)."""
+    fmt = struct.pack("<HHLLHH", 1, 1, 16000, 32000, 2, 16)  # mono/16-bit, 1000 frames
+    fmt_chunk = b"fmt " + struct.pack("<L", len(fmt)) + fmt
+    data_chunk = b"data" + struct.pack("<L", 2000) + b"\x00\x01" * 10  # 20 bytes of samples
+    file = tmp_path / "truncated.wav"
+    with file.open("wb") as fh:
+        fh.write(b"RIFF" + struct.pack("<L", 4 + len(fmt_chunk) + len(data_chunk)) + b"WAVE" + fmt_chunk + data_chunk)
+
+    with pytest.raises(AudioLoadingError):
+        read_wav(str(file))
