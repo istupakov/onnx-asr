@@ -19,9 +19,9 @@ jobs:
   lint:
     runs-on: ubuntu-slim
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v7.6.0
       - name: Install dependencies
         run: uv sync --locked --extra cpu
       - name: Check code formatting with Ruff
@@ -37,29 +37,29 @@ jobs:
     needs: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v7.6.0
         with:
           activate-environment: true
       - name: Install dependencies
         run: uv sync --extra cpu --group test-all --group docs
 
       - name: Cache HF models
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: ${{ env.HF_HOME }}
           key: ${{ runner.os }}-hf-models
       - name: Test with pytest
         run: pytest --cov --cov-report term --cov-report xml --junitxml junit.xml -o junit_family=legacy
       - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@v7.1.1
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@v7.1.1
         with:
           report_type: test_results
 
@@ -69,7 +69,7 @@ jobs:
         run: |
           uv export --locked --only-group build --no-emit-project --format requirements.txt -o build-constraints.txt
           uv build -b build-constraints.txt --require-hashes
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: wheels
           path: ./dist/onnx_asr-*.whl
@@ -114,13 +114,13 @@ jobs:
             numpy: ""
             onnxruntime: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: Install uv with Python ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v7.6.0
         with:
           activate-environment: true
           python-version: ${{ matrix.python-version }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: wheels
           path: ./dist
@@ -134,7 +134,7 @@ jobs:
           ${{ matrix.hf-hub }}
 
       - name: Cache HF models
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: ${{ env.HF_HOME }}
           key: ${{ runner.os }}-hf-models
@@ -142,7 +142,7 @@ jobs:
         run: pytest ./tests/onnx_asr --junitxml junit.xml -o junit_family=legacy
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@v7.1.1
         with:
           report_type: test_results
           flags: ${{ matrix.os }},python-${{ matrix.python-version }}
