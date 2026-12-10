@@ -447,9 +447,8 @@ print(model.recognize("test.wav"))
 
 API reference: [onnx_asr.load_model][], [recognize][onnx_asr.adapters.AsrAdapter.recognize]
 
-`subfolder` also supports glob patterns such as `"*"` and `"**"`, which must
-match exactly one `config.json`. For local models, the path is relative to
-the model directory.
+`subfolder` is relative to the repository root or the local model directory.
+Omit it to use the model default, or pass `""` to select the root.
 
 ### Supported model types
 

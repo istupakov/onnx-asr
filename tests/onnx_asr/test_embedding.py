@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from onnx_asr.adapters import SeAdapter
-from onnx_asr.loader import create_se_resolver
 from onnx_asr.manager import Manager
+from onnx_asr.model_specs import create_se_resolver
 
 
 @pytest.fixture(scope="module", params=["wespeaker/wespeaker-voxceleb-resnet34"])

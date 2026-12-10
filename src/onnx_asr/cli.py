@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import get_args
 
 import onnx_asr
-from onnx_asr.loader import AsrNames, AsrTypeNames, VadNames
+from onnx_asr.model_specs import AsrNames, AsrTypeNames, VadNames
 
 
 def parse_args(args: Sequence[str] | None) -> argparse.Namespace:

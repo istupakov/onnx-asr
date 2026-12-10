@@ -20,7 +20,7 @@ T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 
 
-class _ResolverOptions(TypedDict, total=False):
+class ResolverOptions(TypedDict, total=False):
     """Keyword options forwarded to the resolver."""
 
     local_dir: str | Path | None
@@ -41,23 +41,22 @@ class ModelSpec(Generic[T_co]):
             model directory.
         repo_id: Default Hugging Face repository when this specification is selected
             directly, not when it is inferred from `config.json`.
+        revision: Default Hub branch, tag, or commit.
+        subfolder: Default directory containing the export.
+        quantization: Default quantization variant of the export.
 
     """
 
     model_type: type[T_co]
     file_patterns: Callable[[str | None], Mapping[str, str]]
     repo_id: str | None = None
+    revision: str | None = None
+    subfolder: str | None = None
+    quantization: str | None = None
 
 
 class Resolver(Generic[T]):
     """Select a model specification and locate its files locally or on the Hub."""
-
-    model_spec: ModelSpec[T]
-    local_dir: Path | None = None
-    repo_id: str | None = None
-    revision: str | None
-    subfolder: Path | None
-    offline: bool
 
     def __init__(
         self,
@@ -74,11 +73,11 @@ class Resolver(Generic[T]):
         Args:
             models: A fixed model specification or a mapping of names to specifications.
                 When inferring from the source, use `model_type` from `config.json` as the lookup key.
-            local_dir: Local model directory or download destination.
+            local_dir: Local directory or download destination.
             repo_id: Explicit Hub repository ID, overriding any specification default.
-            revision: Hub branch, tag, or commit.
-            subfolder: Relative directory within the source, or a glob that selects
-                exactly one directory containing `config.json`. Defaults to the root.
+            revision: Hub branch, tag, or commit hash. Ignored for local files.
+            subfolder: Exact relative directory within the repository or local directory.
+                `None` uses the default subfolder, and `""` selects the root.
             offline: Use only local files or the Hub cache if true. If false, a Hub
                 repository is required. If omitted, use offline mode when the local
                 directory already exists.
@@ -89,17 +88,20 @@ class Resolver(Generic[T]):
         else:
             model_spec, model_specs = models, None
 
-        default_repo_id = model_spec.repo_id if model_spec is not None else None
-        self.repo_id = repo_id if repo_id is not None else default_repo_id
+        if model_spec is not None and (repo_id is None or repo_id == model_spec.repo_id):
+            repo_id = model_spec.repo_id
+            if revision is None:
+                revision = model_spec.revision
+            if subfolder is None:
+                subfolder = model_spec.subfolder
+
+        self.repo_id = repo_id
         self.revision = revision
+        self.subfolder = self._validate_subfolder(subfolder)
 
         self.local_dir = Path(local_dir) if local_dir is not None else None
         if self.local_dir is not None and self.local_dir.exists() and not self.local_dir.is_dir():
             raise ModelPathNotDirectoryError(self.local_dir)
-
-        subfolder_pattern = self._validate_subfolder(subfolder)
-        self._config_pattern = (subfolder_pattern / "config.json").as_posix()
-        self.subfolder = None if has_magic(subfolder_pattern.as_posix()) else subfolder_pattern
 
         self.offline = offline if offline is not None else self.local_dir is not None and self.local_dir.exists()
 
@@ -117,7 +119,7 @@ class Resolver(Generic[T]):
         cls,
         model: str,
         models: ModelSpec[T] | Mapping[str, ModelSpec[T]],
-        **kwargs: Unpack[_ResolverOptions],
+        **kwargs: Unpack[ResolverOptions],
     ) -> Self:
         """Create a resolver from a model name, Hub repository ID, or local path.
 
@@ -138,14 +140,11 @@ class Resolver(Generic[T]):
 
     @staticmethod
     def _validate_subfolder(subfolder: str | None) -> Path:
-        subfolder_pattern = Path(subfolder or "")
-        if subfolder_pattern.anchor or ".." in subfolder_pattern.parts:
-            msg = f"Subfolder must be a relative path without '..': {subfolder_pattern}"
+        path = Path(subfolder or "")
+        if path.anchor or ".." in path.parts or has_magic(path.as_posix()):
+            msg = f"Subfolder must be a relative path without '..' or glob patterns: {path}"
             raise ValueError(msg)
-        if subfolder_pattern.parts.count("**") > 1:
-            msg = f"At most one '**' component is allowed in subfolder: {subfolder_pattern}"
-            raise ValueError(msg)
-        return subfolder_pattern
+        return path
 
     def _resolve_model_spec(self, model_specs: Mapping[str, ModelSpec[T]]) -> ModelSpec[T]:
         with self.resolve_config().open("rt", encoding="utf-8") as f:
@@ -161,20 +160,12 @@ class Resolver(Generic[T]):
         """Return the model class from the resolved specification."""
         return self.model_spec.model_type
 
-    def _resolve_model_path(self, snapshot_path: Path) -> Path:
-        if self.subfolder is None:
-            config_path = self._find_file(snapshot_path, self._config_pattern)
-            self.subfolder = config_path.parent.relative_to(snapshot_path)
-        return snapshot_path / self.subfolder
-
     def _download_config(self, *, local_files_only: bool) -> Path:
-        snapshot_path = self._download([self._config_pattern], local_files_only=local_files_only)
-        return self._find_file(self._resolve_model_path(snapshot_path), "config.json")
+        config_path = self.subfolder / "config.json"
+        snapshot_path = self._download([config_path.as_posix()], local_files_only=local_files_only)
+        return self._find_file(snapshot_path / self.subfolder, config_path.name)
 
     def _download_model(self, quantization: str | None, *, local_files_only: bool) -> Path:
-        if self.subfolder is None:
-            self._download_config(local_files_only=local_files_only)
-        assert self.subfolder is not None
         files = ["config.json", "config.yaml", *self.model_spec.file_patterns(quantization).values()]
         files += [
             str(file_path.with_suffix(suffix))
@@ -241,7 +232,7 @@ class Resolver(Generic[T]):
         """Locate `config.json` in the selected model directory."""
         try:
             if self.local_dir:
-                return self._find_file(self._resolve_model_path(self.local_dir), "config.json")
+                return self._find_file(self.local_dir / self.subfolder, "config.json")
             return self._download_config(local_files_only=True)
         except FileNotFoundError:
             if self.offline:
@@ -252,16 +243,17 @@ class Resolver(Generic[T]):
         """Locate the model files, downloading missing files when online.
 
         Args:
-            quantization: Quantization name passed to the specification, or `None`
-                for its default file layout.
+            quantization: Existing export variant, or `None` to use the default files.
 
         Returns:
             Paths keyed by file role, plus `config` if `config.json` is present.
 
         """
+        if quantization is None:
+            quantization = self.model_spec.quantization
         try:
             model_path = (
-                self._resolve_model_path(self.local_dir)
+                self.local_dir / self.subfolder
                 if self.local_dir
                 else self._download_model(quantization, local_files_only=True)
             )
