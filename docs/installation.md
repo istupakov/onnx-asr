@@ -44,7 +44,12 @@ To load model files from a local directory, pass `path="models/parakeet-v3"` to 
 
 For local models, `pip install onnx-asr` is enough if you already have a compatible version of ONNX Runtime installed.
 
+See [Privacy and Offline Use](privacy.md#offline-use) for local and cached model loading.
+
 ## Hardware Acceleration
+
+For provider priority, session options, and per-component settings, see
+[Inference Configuration](inference-configuration.md#execution-providers-and-session-options).
 
 onnx-asr uses ONNX Runtime to run speech recognition models. [Execution providers (EPs)](https://onnxruntime.ai/docs/execution-providers/) let ONNX Runtime run model operations on different hardware, such as a CPU, GPU, or NPU.
 

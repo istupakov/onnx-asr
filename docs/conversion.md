@@ -12,7 +12,7 @@ Save the model according to the instructions below and add `config.json` with se
 ```
 
 This example configures a Parakeet TDT 0.6B v3 export. Choose `model_type` from the
-[supported model types](usage.md#supported-model-types). Set `features_size` and
+[supported model types](supported-models.md#supported-model-types). Set `features_size` and
 `subsampling_factor` to match the exported encoder: supported NeMo preprocessors
 use 64, 80, or 128 mel features; common subsampling factors are 2, 4, and 8.
 `max_tokens_per_step` limits tokens emitted at one encoder position during greedy

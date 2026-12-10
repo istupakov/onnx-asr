@@ -52,7 +52,7 @@
         {
             "label": "uv: zensical build",
             "type": "shell",
-            "command": "uv run --only-group docs zensical build --clean --strict",
+            "command": "uv run --group docs zensical build --clean --strict",
             "problemMatcher": [],
             "group": {
                 "kind": "build",
@@ -63,7 +63,7 @@
         {
             "label": "uv: zensical serve",
             "type": "shell",
-            "command": "uv run --only-group docs zensical serve",
+            "command": "uv run --group docs zensical serve",
             "problemMatcher": [],
             "detail": "Serve docs with Zensical"
         },

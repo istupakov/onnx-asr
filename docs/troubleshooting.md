@@ -4,7 +4,7 @@
 
 - **Model download fails**: Ensure Hugging Face is accessible. To improve download speed set the `HF_TOKEN` environment variable.
 - **Model loading fails**: Ensure you have the latest `onnxruntime` version compatible with your setup. For GPU, verify CUDA / TensorRT installation. Try a different provider (not all models compatible with all providers).
-- **Audio loading issues**: Check that your WAV file is in a supported format (PCM_U8, PCM_16, PCM_24, PCM_32). Use `soundfile` for other formats.
+- **Audio loading issues**: Check the [WAV formats supported by your Python version](usage.md#supported-wav-formats). For other formats, [read the audio with `soundfile`](usage.md#using-soundfile).
 - **Audio recognition fails**: Most models can handle 30-second audio segments (`alphacep/vosk-model-small-ru`: 20 seconds). These are practical guidelines rather than strict limits: longer segments may also work, depending on the model and available memory. For long recordings, use [VAD](usage.md#vad-voice-activity-detection) to split the audio into manageable segments.
 - **Slow performance**: Try quantized models (e.g., `quantization="int8"`) on CPU or TensorRT for GPU acceleration.
 - **Incorrect segmentation with VAD**: Adjust VAD parameters like `threshold` or `min_speech_duration_ms` for your audio.
