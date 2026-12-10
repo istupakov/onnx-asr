@@ -6,11 +6,10 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 import onnx_asr.preprocessors
 from onnx_asr.asr import Preprocessor
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 
@@ -36,9 +35,10 @@ class OnnxPreprocessor:
 
         """
         filename = str(Path(name).with_suffix(".onnx"))
-        self._preprocessor = rt.InferenceSession(
+        self._preprocessor = create_onnx_session(
             files(onnx_asr.preprocessors).joinpath("data").joinpath(filename).read_bytes(),
-            **TensorRtOptions.add_profile(onnx_options, self._preprocessor_shapes),
+            onnx_options,
+            transform_shapes=self._preprocessor_shapes,
         )
 
     def _preprocessor_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:

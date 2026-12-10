@@ -8,11 +8,10 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 from onnxruntime import OrtValue
 
 from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, get_onnx_device
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array
 
 
@@ -111,7 +110,7 @@ class WhisperOrt(_Whisper):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
     @property
     def _preprocessor_name(self) -> str:
@@ -147,8 +146,8 @@ class WhisperHf(_Whisper):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(model_files["encoder"], **onnx_options)
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
         self._device_type, self._device_id = get_onnx_device(self._encoder)
 
     @property

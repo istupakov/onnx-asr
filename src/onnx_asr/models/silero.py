@@ -5,10 +5,9 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import AudioStream, BaseVad, _ProbabilityChunk
 
@@ -25,7 +24,7 @@ class SileroVad(BaseVad):
         onnx_options: OnnxSessionOptions,
     ):
         """Load the model; inference state is created separately for each iterator."""
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:

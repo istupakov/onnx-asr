@@ -5,10 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding
-from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 
@@ -22,7 +21,7 @@ class Wav2Vec2Ctc(_AsrWithCtcDecoding):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
 
     @property
     def _preprocessor_name(self) -> str:

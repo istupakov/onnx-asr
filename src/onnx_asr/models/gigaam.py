@@ -5,10 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
-from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, is_int64_array
 
 
@@ -34,9 +33,7 @@ class GigaamV2Ctc(_AsrWithCtcDecoding, _GigaamV2):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(
-            model_files["model"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
+        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
 
     def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
         return "features:{batch}x64x{len},feature_lengths:{batch}".format(len=waveform_len_ms // 10, **kwargs)
@@ -87,11 +84,9 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(
-            model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
-        self._joiner = rt.InferenceSession(model_files["joint"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
+        self._joiner = create_onnx_session(model_files["joint"], onnx_options)
 
     @property
     def _max_tokens_per_step(self) -> int:

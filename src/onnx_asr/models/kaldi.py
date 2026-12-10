@@ -5,10 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithTransducerDecoding
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 _STATE_TYPE = dict[tuple[int, ...], npt.NDArray[np.float32]]
@@ -26,11 +25,9 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(
-            model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
-        self._joiner = rt.InferenceSession(model_files["joiner"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
+        self._joiner = create_onnx_session(model_files["joiner"], onnx_options)
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:

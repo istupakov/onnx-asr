@@ -1,6 +1,7 @@
 """Helpers for ONNX."""
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeAlias, TypedDict
 
 import onnxruntime as rt
@@ -15,22 +16,44 @@ Provider: TypeAlias = Literal[
     "DmlExecutionProvider",
     "WebGpuExecutionProvider",
 ]
-"""ONNX Runtime provider names."""
+"""Common ONNX Runtime provider names. Session settings also accept other names as strings."""
+
+
+class TensorRtProfileShape(TypedDict, total=False):
+    """Audio input dimensions at one point of a TensorRT profile."""
+
+    batch: int
+    """Number of recordings in the batch."""
+    waveform_len_ms: int
+    """Duration of each waveform in milliseconds."""
+
+
+class TensorRtProfile(TypedDict, total=False):
+    """Overrides for the default TensorRT shape profile."""
+
+    min: TensorRtProfileShape
+    """Smallest input dimensions supported by the profile."""
+    opt: TensorRtProfileShape
+    """Input dimensions TensorRT optimizes for."""
+    max: TensorRtProfileShape
+    """Largest input dimensions supported by the profile."""
 
 
 class OnnxSessionOptions(TypedDict, total=False):
-    """Options for onnxruntime InferenceSession."""
+    """Options for creating an ONNX Runtime session."""
 
     sess_options: rt.SessionOptions | None
     """ONNX Session options."""
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None
     """ONNX providers."""
     provider_options: Sequence[dict[Any, Any]] | None
-    """ONNX provider options."""
+    """One options dictionary per provider, in the same order. Requires a list of provider names."""
+    tensorrt_profile: TensorRtProfile | None
+    """Overrides for the global TensorRT shape defaults. None supplies no override."""
 
 
 class TensorRtOptions:
-    """Options for onnxruntime TensorRT providers."""
+    """Mutable, process-wide defaults for generated TensorRT shape profiles."""
 
     profile_min_shapes: ClassVar[dict[str, int]] = {"batch": 1, "waveform_len_ms": 10}
     """Minimal value for model input shapes."""
@@ -40,21 +63,36 @@ class TensorRtOptions:
     """Optimal value for model input shapes."""
 
     @classmethod
-    def _generate_profile(cls, prefix: str, transform_shapes: Callable[..., str]) -> dict[str, str]:
-        return {
-            f"{prefix}_min_shapes": transform_shapes(**cls.profile_min_shapes),
-            f"{prefix}_max_shapes": transform_shapes(**cls.profile_max_shapes),
-            f"{prefix}_opt_shapes": transform_shapes(**cls.profile_opt_shapes),
-        }
+    def add_profile(
+        cls,
+        onnx_options: OnnxSessionOptions,
+        transform_shapes: Callable[..., str],
+        *,
+        profile: TensorRtProfile | None = None,
+    ) -> OnnxSessionOptions:
+        """Generate graph-specific shape options for the selected TensorRT providers.
 
-    @classmethod
-    def add_profile(cls, onnx_options: OnnxSessionOptions, transform_shapes: Callable[..., str]) -> OnnxSessionOptions:
-        """Add TensorRT profile options."""
+        Unspecified profile fields use the current global defaults. Explicit
+        provider options take precedence over generated shape options.
+        """
+        overrides = profile if profile is not None else {}
+        min_shapes = transform_shapes(**{**cls.profile_min_shapes, **overrides.get("min", {})})
+        max_shapes = transform_shapes(**{**cls.profile_max_shapes, **overrides.get("max", {})})
+        opt_shapes = transform_shapes(**{**cls.profile_opt_shapes, **overrides.get("opt", {})})
+
         return update_onnx_providers(
             onnx_options,
             default_options={
-                "TensorrtExecutionProvider": cls._generate_profile("trt_profile", transform_shapes),
-                "NvTensorRTRTXExecutionProvider": cls._generate_profile("nv_profile", transform_shapes),
+                "TensorrtExecutionProvider": {
+                    "trt_profile_min_shapes": min_shapes,
+                    "trt_profile_max_shapes": max_shapes,
+                    "trt_profile_opt_shapes": opt_shapes,
+                },
+                "NvTensorRTRTXExecutionProvider": {
+                    "nv_profile_min_shapes": min_shapes,
+                    "nv_profile_max_shapes": max_shapes,
+                    "nv_profile_opt_shapes": opt_shapes,
+                },
             },
         )
 
@@ -102,7 +140,11 @@ def update_onnx_providers(
     new_options: dict[str | Provider, dict[Any, Any]] | None = None,
     excluded_providers: Sequence[str | Provider] | None = None,
 ) -> OnnxSessionOptions:
-    """Update onnxruntime providers."""
+    """Update or exclude providers from the existing list without adding providers.
+
+    For each retained provider, explicit options override `default_options`,
+    and `new_options` override both.
+    """
     providers_dict = _merge_onnx_provider_options(onnx_options)
     if not providers_dict:
         return onnx_options
@@ -121,6 +163,20 @@ def update_onnx_providers(
 def get_onnx_providers(onnx_options: OnnxSessionOptions) -> list[str]:
     """Get providers list from onnxruntime options."""
     return list(_merge_onnx_provider_options(onnx_options).keys())
+
+
+def create_onnx_session(
+    model: str | Path | bytes,
+    onnx_options: OnnxSessionOptions,
+    *,
+    transform_shapes: Callable[..., str] | None = None,
+) -> rt.InferenceSession:
+    """Create a session using only ONNX Runtime options and graph-specific shapes."""
+    options = onnx_options.copy()
+    profile = options.pop("tensorrt_profile", None)
+    if transform_shapes is not None:
+        options = TensorRtOptions.add_profile(options, transform_shapes, profile=profile)
+    return rt.InferenceSession(model, **options)
 
 
 def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
