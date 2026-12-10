@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from typing import Literal, get_args
 
@@ -15,7 +16,17 @@ from onnx_asr.utils import (
 )
 
 
-@pytest.mark.parametrize("subtype", ["PCM_16", "PCM_24", "PCM_32", "PCM_U8"])
+@pytest.mark.parametrize(
+    "subtype",
+    [
+        "PCM_16",
+        "PCM_24",
+        "PCM_32",
+        "PCM_U8",
+        pytest.param("FLOAT", marks=pytest.mark.skipif(sys.version_info < (3, 15), reason="Requires Python 3.15")),
+        pytest.param("DOUBLE", marks=pytest.mark.skipif(sys.version_info < (3, 15), reason="Requires Python 3.15")),
+    ],
+)
 @pytest.mark.parametrize("sample_rate", [16_000, 44_100])
 @pytest.mark.parametrize("channels", [1, 2])
 def test_read_wav(tmp_path: Path, subtype: str, sample_rate: int, channels: int) -> None:
@@ -28,6 +39,7 @@ def test_read_wav(tmp_path: Path, subtype: str, sample_rate: int, channels: int)
 
     assert readed_sample_rate == sample_rate
     assert readed_data.shape[1] == channels
+    assert readed_data.dtype == np.float32
     np.testing.assert_equal(readed_data, expected_data)
 
 

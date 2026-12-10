@@ -1,5 +1,6 @@
 """Utils for ASR."""
 
+import sys
 import wave
 from collections.abc import Iterator
 from itertools import groupby, islice
@@ -134,9 +135,20 @@ class WrongDataTypeError(AudioLoadingError):
 
 
 def read_wav(filename: str) -> tuple[npt.NDArray[np.float32], int]:
-    """Read PCM wav file to Numpy array."""
+    """Read a WAV file as float32 samples with shape (frames, channels) and return its sample rate.
+
+    Supports integer PCM and, on Python 3.15 or later, 32- and 64-bit IEEE float WAV.
+    """
     with wave.open(filename, mode="rb") as f:
         data = f.readframes(f.getnframes())
+        if sys.version_info >= (3, 15) and f.getformat() == wave.WAVE_FORMAT_IEEE_FLOAT:
+            sample_width = f.getsampwidth()
+            if sample_width not in (4, 8):
+                msg = f"Unsupported IEEE float WAV sample width: {sample_width} bytes"
+                raise wave.Error(msg)
+            samples = np.frombuffer(data, dtype=f"f{sample_width}")
+            return samples.reshape(f.getnframes(), f.getnchannels()).astype(np.float32), f.getframerate()
+
         zero_value = 0
         if f.getsampwidth() == 1:
             buffer = np.frombuffer(data, dtype="u1")
@@ -148,7 +160,7 @@ def read_wav(filename: str) -> tuple[npt.NDArray[np.float32], int]:
         else:
             buffer = np.frombuffer(data, dtype=f"<i{f.getsampwidth()}")
 
-        max_value = 2 ** (8 * buffer.itemsize - 1)
+        max_value = np.float32(2 ** (8 * buffer.itemsize - 1))
         return buffer.reshape(f.getnframes(), f.getnchannels()).astype(
             np.float32
         ) / max_value - zero_value, f.getframerate()
