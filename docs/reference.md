@@ -2,13 +2,13 @@
 -----
 ::: onnx_asr
 
-::: onnx_asr.loader.AsrNames
+::: onnx_asr.model_specs.AsrNames
 
-::: onnx_asr.loader.AsrTypeNames
+::: onnx_asr.model_specs.AsrTypeNames
 
-::: onnx_asr.loader.VadNames
+::: onnx_asr.model_specs.VadNames
 
-::: onnx_asr.loader.VadTypeNames
+::: onnx_asr.model_specs.VadTypeNames
 
 ::: onnx_asr.onnx.Provider
 
