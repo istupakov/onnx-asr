@@ -19,6 +19,7 @@ from onnx_asr.model_specs import (
     AsrTypeNames,
     VadNames,
     VadTypeNames,
+    VadTypes,
     create_asr_resolver,
     create_se_resolver,
     create_vad_resolver,
@@ -37,7 +38,6 @@ from onnx_asr.utils import (
     MoreThanOneModelFileFoundError,
     NoModelNameOrPathSpecifiedError,
 )
-from onnx_asr.vad import BaseVad
 
 NEMO_FILES = {
     "encoder": "encoder-model.int8.onnx",
@@ -189,7 +189,7 @@ def test_custom_model_type_with_path(tmp_path: Path) -> None:
 @pytest.mark.parametrize("model", [name for name, spec in _VAD_MODELS.items() if spec.repo_id is not None])
 def test_vad_with_path(model: str, tmp_path: Path) -> None:
     resolver = create_vad_resolver(model, local_dir=tmp_path)
-    assert issubclass(resolver.model_type, BaseVad)
+    assert resolver.model_type in get_args(VadTypes)
     assert resolver.offline
     assert resolver.local_dir == tmp_path
     assert isinstance(resolver.repo_id, str)
@@ -198,7 +198,7 @@ def test_vad_with_path(model: str, tmp_path: Path) -> None:
 @pytest.mark.parametrize("model", get_args(VadTypeNames))
 def test_vad_types(model: VadTypeNames, tmp_path: Path) -> None:
     resolver = create_vad_resolver(model, local_dir=tmp_path)
-    assert issubclass(resolver.model_type, BaseVad)
+    assert resolver.model_type in get_args(VadTypes)
     assert resolver.offline
     assert resolver.local_dir == tmp_path
     assert resolver.repo_id is None
@@ -626,7 +626,7 @@ def test_model_repos(model: str, expected_type: type[Asr]) -> None:
 @pytest.mark.parametrize("model", get_args(VadNames))
 def test_vad(model: str) -> None:
     resolver = create_vad_resolver(model)
-    assert issubclass(resolver.model_type, BaseVad)
+    assert resolver.model_type in get_args(VadTypes)
     assert not resolver.offline
     assert resolver.local_dir is None
     assert isinstance(resolver.repo_id, str)

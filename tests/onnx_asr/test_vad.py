@@ -11,27 +11,21 @@ import soundfile as sf
 import onnx_asr
 from onnx_asr.adapters import SegmentResult, TextResultsAsrAdapter, TimestampedSegmentResult, VadAdapter
 from onnx_asr.asr import TimestampedResult
-from onnx_asr.vad import AudioChunk, AudioStream, BaseVad, DetectedSpan, Vad, _ProbabilityChunk
-
-
-class _TestVad(BaseVad):
-    def _iter_probabilities(
-        self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
-    ) -> Iterator[_ProbabilityChunk]:
-        return iter(())
+from onnx_asr.vad import AudioChunk, AudioStream, DetectedSpan, ProbabilityChunk, Vad, iter_vad_frames, segment_chunks
 
 
 @pytest.fixture
-def base_vad() -> BaseVad:
-    return _TestVad()
+def segment_chunks_mock(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    mock = Mock()
+    monkeypatch.setattr("onnx_asr.adapters.segment_chunks", mock)
+    monkeypatch.setattr("onnx_asr.adapters.iter_vad_frames", lambda _vad, stream, _rate: stream)
+    return mock
 
 
 @pytest.mark.parametrize("end_timestamps", [[0.01], None])
-def test_vad_preserves_token_end_timestamps(
-    base_vad: BaseVad, monkeypatch: pytest.MonkeyPatch, end_timestamps: list[float] | None
-) -> None:
+def test_vad_preserves_token_end_timestamps(segment_chunks_mock: Mock, end_timestamps: list[float] | None) -> None:
     segments = [(160, 480), (640, 960)]
-    monkeypatch.setattr(base_vad, "segment", lambda *_args, **_kwargs: (DetectedSpan(0, *s) for s in segments))
+    segment_chunks_mock.side_effect = lambda *_args, **_kwargs: (DetectedSpan(0, *s) for s in segments)
     result = TimestampedResult("a", [0.005], ["a"], [-0.2], end_timestamps)
     asr = Mock()
     asr.recognize_batch.side_effect = lambda *_args, **_kwargs: iter([result, result])
@@ -39,7 +33,7 @@ def test_vad_preserves_token_end_timestamps(
     asr._get_sample_rate.return_value = 16_000
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
     factory = Mock()
-    vad = VadAdapter(base_vad, factory)
+    vad = VadAdapter(Mock(supported_sample_rates=(16_000,)), factory)
     model = TextResultsAsrAdapter(asr, resampler)
     audio = np.zeros(1600, dtype=np.float32)
     actual = list(model.with_vad(vad).with_timestamps().recognize(audio))
@@ -75,12 +69,12 @@ def test_recognize_external_segments() -> None:
         assert call.kwargs == {"language": "en"}
 
 
-def test_recognize_segments_uses_original_duration() -> None:
+def test_recognize_segments_uses_original_duration(segment_chunks_mock: Mock) -> None:
     asr = Mock()
     asr._get_sample_rate.return_value = 16_000
     asr.recognize_batch.return_value = iter([TimestampedResult("a")])
     backend = Mock(supported_sample_rates=(16_000,))
-    backend.segment.return_value = iter([DetectedSpan(0, 0, 16_001)])
+    segment_chunks_mock.return_value = iter([DetectedSpan(0, 0, 16_001)])
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio[:, ::3], (lengths + 2) // 3))
     vad = VadAdapter(backend, Mock(return_value=resampler))
     adapter = TextResultsAsrAdapter(asr, resampler)
@@ -96,7 +90,7 @@ def test_recognize_segments_uses_original_duration() -> None:
 
 
 @pytest.mark.parametrize("use_vad", [False, True])
-def test_recognize_batches_segments_across_recordings(use_vad: bool, tmp_path: Path) -> None:
+def test_recognize_batches_segments_across_recordings(use_vad: bool, tmp_path: Path, segment_chunks_mock: Mock) -> None:
     rate = 16_000
     file = tmp_path / "8k.wav"
     sf.write(file, np.full(240, 0.5, dtype=np.float32), 8_000)
@@ -119,7 +113,7 @@ def test_recognize_batches_segments_across_recordings(use_vad: bool, tmp_path: P
 
     backend = Mock(supported_sample_rates=(rate,))
     if use_vad:
-        backend.segment.side_effect = lambda chunks, _rate: (
+        segment_chunks_mock.side_effect = lambda chunks, _rate, **_kwargs: (
             DetectedSpan(index, start, end)
             for index, row in enumerate(next(chunks).waveforms)
             for start, end in spans[int(row[0] * 4)]
@@ -141,7 +135,7 @@ def test_recognize_batches_segments_across_recordings(use_vad: bool, tmp_path: P
     if use_vad:
         assert input_rates == [16_000, 16_000, 8_000, 16_000]
         assert [
-            (len(call.args[0].lengths), int(call.args[0].lengths.max())) for call in backend.segment.call_args_list
+            (len(call.args[0].lengths), int(call.args[0].lengths.max())) for call in segment_chunks_mock.call_args_list
         ] == [
             (1, 480),
             (1, 480),
@@ -222,26 +216,56 @@ def test_segment_validates_batch_size_before_reading(tmp_path: Path) -> None:
         next(intervals)
 
 
-def test_segment_resampling_and_channel() -> None:
+def test_process_reuses_batched_probabilities_for_segmentation() -> None:
+    def predict(stream: AudioStream, sample_rate: int) -> Iterator[ProbabilityChunk]:
+        step = sample_rate // 100
+        for start, frame in stream.windows(step, step):
+            yield ProbabilityChunk(start, step, frame[:, :1])
+
     backend = Mock(supported_sample_rates=(16_000,))
-    backend.segment.side_effect = lambda *_args, **_kwargs: iter([DetectedSpan(0, 0, 40)])
+    backend.iter_probabilities.side_effect = predict
+    vad = VadAdapter(backend, Mock())
+    recordings: list[str | Path | npt.NDArray[np.float32]] = [
+        np.full(320, 0.8, dtype=np.float32),
+        np.full(80, 0.6, dtype=np.float32),
+        np.empty(0, dtype=np.float32),
+    ]
+
+    pending = vad.process(recordings, batch_size=3)
+    backend.iter_probabilities.assert_not_called()
+    long, short, empty = (result for _, result in sorted(pending))
+    np.testing.assert_allclose(long.probabilities, [0.8, 0.8])
+    np.testing.assert_allclose(short.probabilities, [0.6])
+    assert empty.probabilities.size == 0
+    assert (short.first_frame_time, short.frame_step, short.duration) == (0, 0.01, 0.005)
+    assert (empty.first_frame_time, empty.frame_step, empty.duration) == (None, None, 0)
+    assert list(short.segment(threshold=0.5, min_speech_duration_ms=0, speech_pad_ms=0)) == [(0, 0.005)]
+    assert list(short.segment(threshold=0.7, min_speech_duration_ms=0, speech_pad_ms=0)) == []
+    assert list(empty.segment()) == []
+    backend.iter_probabilities.assert_called_once()
+
+
+def test_segment_resampling_and_channel(segment_chunks_mock: Mock) -> None:
+    backend = Mock(supported_sample_rates=(16_000,))
+    segment_chunks_mock.side_effect = lambda *_args, **_kwargs: iter([DetectedSpan(0, 0, 40)])
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio[:, ::3], lengths // 3))
     factory = Mock(return_value=resampler)
     vad = VadAdapter(backend, factory)
     stereo = np.arange(240, dtype=np.float32).reshape(120, 2)
     for channel in (0, 1):
         assert list(vad.segment(stereo, sample_rate=48_000, channel=channel, threshold=0.7)) == [(0, 40 / 16_000)]
-        (audio, lengths), rate = next(backend.segment.call_args.args[0]), backend.segment.call_args.args[1]
+        stream, rate = segment_chunks_mock.call_args.args
+        audio, lengths = next(stream)
         np.testing.assert_array_equal(audio[0], stereo[::3, channel])
         assert (lengths.tolist(), rate) == ([40], 16_000)
-        assert backend.segment.call_args.kwargs == {"threshold": 0.7}
+        assert segment_chunks_mock.call_args.kwargs == {"batch_size": 1, "threshold": 0.7}
     factory.assert_called_once_with(16_000)
 
 
-def test_interleaved_vad_spans() -> None:
+def test_interleaved_vad_spans(segment_chunks_mock: Mock) -> None:
     backend = Mock(supported_sample_rates=(16_000,))
     events = [DetectedSpan(2, 0, 160), DetectedSpan(0, 160, 320), DetectedSpan(2, 320, 480)]
-    backend.segment.side_effect = lambda *_args, **_kwargs: iter(events)
+    segment_chunks_mock.side_effect = lambda *_args, **_kwargs: iter(events)
     vad = VadAdapter(backend, Mock())
     audio: list[str | Path | npt.NDArray[np.float32]] = [np.full(480, i, dtype=np.float32) for i in range(3)]
     assert list(vad.segment(audio, batch_size=None)) == [(2, (0, 0.01)), (0, (0.01, 0.02)), (2, (0.02, 0.03))]
@@ -261,11 +285,11 @@ def test_interleaved_vad_spans() -> None:
     ]
 
 
-def test_segment_mixed_rates_and_batch_size(tmp_path: Path) -> None:
+def test_segment_mixed_rates_and_batch_size(tmp_path: Path, segment_chunks_mock: Mock) -> None:
     file = tmp_path / "8k.wav"
     sf.write(file, np.ones(80, dtype=np.float32) / 2, 8_000)
     backend = Mock(supported_sample_rates=(16_000, 8_000))
-    backend.segment.side_effect = lambda chunks, _rate: (
+    segment_chunks_mock.side_effect = lambda chunks, _rate, **_kwargs: (
         DetectedSpan(index, 0, length) for index, (row, length) in enumerate(zip(*next(chunks), strict=True)) if row[0]
     )
     factory = Mock()
@@ -278,7 +302,7 @@ def test_segment_mixed_rates_and_batch_size(tmp_path: Path) -> None:
         (2, (0, 0.01)),
         (3, (0, 0.01)),
     ]
-    assert [(len(call.args[0].lengths), call.args[1]) for call in backend.segment.call_args_list] == [
+    assert [(len(call.args[0].lengths), call.args[1]) for call in segment_chunks_mock.call_args_list] == [
         (1, 16_000),
         (1, 16_000),
         (1, 8_000),
@@ -287,9 +311,9 @@ def test_segment_mixed_rates_and_batch_size(tmp_path: Path) -> None:
     factory.assert_not_called()
 
 
-def test_per_call_vad_options() -> None:
+def test_per_call_vad_options(segment_chunks_mock: Mock) -> None:
     backend = Mock(supported_sample_rates=(16_000,))
-    backend.segment.side_effect = lambda *_args, **kw: iter([DetectedSpan(0, 0, round(kw["threshold"] * 100))])
+    segment_chunks_mock.side_effect = lambda *_args, **kw: iter([DetectedSpan(0, 0, round(kw["threshold"] * 100))])
     asr = Mock()
     asr._get_sample_rate.return_value = 16_000
     asr.recognize_batch.side_effect = lambda *_args, **_kw: iter([TimestampedResult("a")])
@@ -298,19 +322,19 @@ def test_per_call_vad_options() -> None:
     audio = np.zeros(100, dtype=np.float32)
     override = pipeline.recognize(audio, threshold=0.7, language="en")
     default = pipeline.recognize(audio, language="ru")
-    backend.segment.assert_not_called()
+    segment_chunks_mock.assert_not_called()
     assert list(default) == [SegmentResult(0, 50 / 16_000, "a")]
     assert list(override) == [SegmentResult(0, 70 / 16_000, "a")]
-    assert [call.kwargs for call in backend.segment.call_args_list] == [
-        {"threshold": 0.5, "min_silence_duration_ms": 200},
-        {"threshold": 0.7, "min_silence_duration_ms": 200},
+    assert [call.kwargs for call in segment_chunks_mock.call_args_list] == [
+        {"batch_size": 1, "threshold": 0.5, "min_silence_duration_ms": 200},
+        {"batch_size": 1, "threshold": 0.7, "min_silence_duration_ms": 200},
     ]
     assert [call.kwargs for call in asr.recognize_batch.call_args_list] == [{"language": "ru"}, {"language": "en"}]
 
 
-def test_per_call_batch_sizes() -> None:
+def test_per_call_batch_sizes(segment_chunks_mock: Mock) -> None:
     backend = Mock(supported_sample_rates=(16_000,))
-    backend.segment.side_effect = lambda chunks, _rate: (
+    segment_chunks_mock.side_effect = lambda chunks, _rate, **_kwargs: (
         DetectedSpan(index, 0, 160) for index in range(len(next(chunks).waveforms))
     )
     asr = Mock()
@@ -325,7 +349,7 @@ def test_per_call_batch_sizes() -> None:
     default = pipeline.recognize(recordings)
     assert list(pipeline.recognize(recordings, batch_size=1, vad_batch_size=None)) == expected
     assert list(default) == expected
-    assert [len(call.args[0].lengths) for call in backend.segment.call_args_list] == [3, 1, 1, 1]
+    assert [len(call.args[0].lengths) for call in segment_chunks_mock.call_args_list] == [3, 1, 1, 1]
     assert [len(call.args[0]) for call in asr.recognize_batch.call_args_list] == [1, 1, 1, 3]
 
     with pytest.raises(ValueError, match="batch_size must be positive"):
@@ -343,8 +367,7 @@ def _audio_chunks(audio: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64]
 def _probabilities(
     vad: Vad, chunks: Iterable[AudioChunk], rate: Literal[8000, 16000] = 16_000, *, batch_size: int
 ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
-    assert isinstance(vad, BaseVad)
-    blocks = list(vad._iter_probabilities(AudioStream(chunks, batch_size=batch_size), rate))
+    blocks = list(vad.iter_probabilities(AudioStream(chunks, batch_size=batch_size), rate))
     if not blocks:
         return np.empty((0, 0), dtype=np.float32), np.empty(0, dtype=np.int64)
     return (
@@ -375,17 +398,10 @@ def test_model_probabilities_ignore_chunk_boundaries_and_batch_padding(vad: VadA
         np.testing.assert_allclose(actual, expected, atol=1e-6)
     for index, length in enumerate(lengths):
         if not length:
-            assert (
-                list(
-                    backend.segment(
-                        AudioStream(
-                            [AudioChunk(audio[index : index + 1, :1], np.array([0], dtype=np.int64))], batch_size=1
-                        ),
-                        16000,
-                    )
-                )
-                == []
+            stream = AudioStream(
+                [AudioChunk(audio[index : index + 1, :1], np.array([0], dtype=np.int64))], batch_size=1
             )
+            assert list(segment_chunks(iter_vad_frames(backend, stream, 16_000), 16_000, batch_size=1)) == []
             continue
         single, single_grid = _probabilities(
             backend,
@@ -400,15 +416,14 @@ def test_model_probabilities_ignore_chunk_boundaries_and_batch_padding(vad: VadA
 @pytest.mark.parametrize("vad", ["silero-vad", "onnx-community/pyannote-segmentation-3.0"], indirect=True)
 def test_model_iterators_have_independent_state(vad: VadAdapter) -> None:
     backend = vad.vad
-    assert isinstance(backend, BaseVad)
     rng = np.random.default_rng(43)
     audio = rng.uniform(-0.2, 0.2, (2, 240513)).astype(np.float32)
     lengths = np.array([240513, 170013], dtype=np.int64)
     for row, length in zip(audio, lengths, strict=True):
         row[length:] = 0
     expected, grid = _probabilities(backend, _audio_chunks(audio, lengths, 797), batch_size=len(audio))
-    first = backend._iter_probabilities(AudioStream(_audio_chunks(audio, lengths, 317), batch_size=len(audio)), 16000)
-    second = backend._iter_probabilities(
+    first = backend.iter_probabilities(AudioStream(_audio_chunks(audio, lengths, 317), batch_size=len(audio)), 16000)
+    second = backend.iter_probabilities(
         AudioStream(_audio_chunks(-audio, lengths, 16000), batch_size=len(audio)), 16000
     )
     blocks = []
@@ -423,7 +438,8 @@ def test_model_iterators_have_independent_state(vad: VadAdapter) -> None:
 def test_model_short_and_exact_window_inputs(vad: VadAdapter, length: int) -> None:
     audio = np.zeros((2, length), dtype=np.float32)
     lengths = np.array([length, length // 2], dtype=np.int64)
-    assert list(vad.vad.segment(AudioStream(_audio_chunks(audio, lengths, 127), batch_size=len(audio)), 16_000)) == []
+    stream = AudioStream(_audio_chunks(audio, lengths, 127), batch_size=len(audio))
+    assert list(segment_chunks(iter_vad_frames(vad.vad, stream, 16_000), 16_000, batch_size=len(audio))) == []
 
 
 def test_silero_8k_streaming() -> None:

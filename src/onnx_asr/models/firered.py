@@ -10,10 +10,10 @@ import numpy.typing as npt
 from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import _WindowedVad
+from onnx_asr.vad import WindowedVad
 
 
-class FireRedVad(_WindowedVad):
+class FireRedVad(WindowedVad):
     """Voice detection with context-trimmed DFSMN windows."""
 
     _step_samples: ClassVar[int] = 160

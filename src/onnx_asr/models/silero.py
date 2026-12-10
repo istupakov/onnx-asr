@@ -9,10 +9,10 @@ import numpy as np
 from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import AudioStream, BaseVad, _ProbabilityChunk
+from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 
 
-class SileroVad(BaseVad):
+class SileroVad(Vad):
     """Silero VAD with batched, call-local recurrent state."""
 
     supported_sample_rates: tuple[Literal[8_000, 16_000], ...] = (16_000, 8_000)
@@ -30,9 +30,10 @@ class SileroVad(BaseVad):
     def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
-    def _iter_probabilities(
+    def iter_probabilities(
         self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
-    ) -> Iterator[_ProbabilityChunk]:
+    ) -> Iterator[ProbabilityChunk]:
+        """Yield speech probabilities for successive model windows."""
         hop_size = sample_rate * 32 // 1000
         context_size = hop_size // 8
         state = np.zeros((2, len(stream.lengths), 128), dtype=np.float32)
@@ -46,4 +47,4 @@ class SileroVad(BaseVad):
             assert is_float32_array(new_state)
             state = new_state
             context = frame[:, -context_size:].copy()
-            yield _ProbabilityChunk(start, hop_size, output)
+            yield ProbabilityChunk(start, hop_size, output)

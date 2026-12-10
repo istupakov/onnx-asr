@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from itertools import pairwise
-from typing import Literal
+from typing import Literal, Unpack
 from unittest.mock import Mock
 
 import numpy as np
@@ -10,23 +10,25 @@ from onnx_asr.models.pyannote import PyAnnoteVad
 from onnx_asr.vad import (
     AudioChunk,
     AudioStream,
-    BaseVad,
     DetectedSpan,
+    ProbabilityChunk,
     SegmentationOptions,
-    _ProbabilityChunk,
+    Vad,
     _Segmenter,
+    iter_vad_frames,
+    segment_chunks,
 )
 
 
-class _ProbabilityVad(BaseVad):
+class _ProbabilityVad(Vad):
     """Use constant 10ms audio frames as probabilities, without external models."""
 
-    def _iter_probabilities(
+    def iter_probabilities(
         self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
-    ) -> Iterator[_ProbabilityChunk]:
+    ) -> Iterator[ProbabilityChunk]:
         step = sample_rate // 100
         for start, frame in stream.windows(step, step):
-            yield _ProbabilityChunk(start, step, frame.mean(axis=1, keepdims=True))
+            yield ProbabilityChunk(start, step, frame.mean(axis=1, keepdims=True))
 
 
 def _chunk(probabilities: list[float] | list[list[float]]) -> AudioChunk:
@@ -34,6 +36,14 @@ def _chunk(probabilities: list[float] | list[list[float]]) -> AudioChunk:
     if audio.ndim == 1:
         audio = audio[None]
     return AudioChunk(audio, np.full(len(audio), audio.shape[1], dtype=np.int64))
+
+
+def _segment_stream(
+    vad: Vad, stream: AudioStream, sample_rate: Literal[8_000, 16_000], **kwargs: Unpack[SegmentationOptions]
+) -> Iterator[DetectedSpan]:
+    return segment_chunks(
+        iter_vad_frames(vad, stream, sample_rate), sample_rate, batch_size=len(stream.lengths), **kwargs
+    )
 
 
 def test_stream_yields_before_consuming_next_input_for_entire_batch() -> None:
@@ -45,7 +55,7 @@ def test_stream_yields_before_consuming_next_input_for_entire_batch() -> None:
         consumed.append(1)
         yield _chunk([[0.0] * 60] * 2)
 
-    results = _ProbabilityVad().segment(AudioStream(chunks(), batch_size=2), 16_000)
+    results = _segment_stream(_ProbabilityVad(), AudioStream(chunks(), batch_size=2), 16_000)
     assert consumed == []
     assert next(results) == DetectedSpan(0, 0, 6880)
     assert consumed == [0]
@@ -58,7 +68,8 @@ def test_stream_yields_before_consuming_next_input_for_entire_batch() -> None:
 def test_maximum_duration_prefers_a_pause() -> None:
     chunk = _chunk([0.9] * 30 + [0.0] * 15 + [0.9] * 75)
     assert list(
-        _ProbabilityVad().segment(
+        _segment_stream(
+            _ProbabilityVad(),
             AudioStream([chunk], batch_size=len(chunk.waveforms)),
             16_000,
             min_speech_duration_ms=0,
@@ -72,7 +83,8 @@ def test_maximum_duration_prefers_a_pause() -> None:
 def test_continuous_speech_is_split_without_waiting_for_silence() -> None:
     chunk = _chunk([0.9] * 300)
     spans = list(
-        _ProbabilityVad().segment(
+        _segment_stream(
+            _ProbabilityVad(),
             AudioStream([chunk], batch_size=len(chunk.waveforms)),
             16_000,
             max_speech_duration_s=1,
@@ -89,7 +101,8 @@ def test_continuous_speech_is_split_without_waiting_for_silence() -> None:
 def test_padding_is_split_at_midpoint_of_short_gap() -> None:
     chunk = _chunk([0.9] * 10 + [0.0] * 2 + [0.9] * 10 + [0.0] * 10)
     assert list(
-        _ProbabilityVad().segment(
+        _segment_stream(
+            _ProbabilityVad(),
             AudioStream([chunk], batch_size=len(chunk.waveforms)),
             16_000,
             min_speech_duration_ms=0,
@@ -102,7 +115,8 @@ def test_padding_does_not_make_short_speech_pass_minimum_duration() -> None:
     chunk = _chunk([0.9] * 10 + [0.0] * 50)
     assert (
         list(
-            _ProbabilityVad().segment(
+            _segment_stream(
+                _ProbabilityVad(),
                 AudioStream([chunk], batch_size=len(chunk.waveforms)),
                 16_000,
                 min_speech_duration_ms=150,
@@ -169,7 +183,8 @@ def test_segmenter_matches_silero_63(
 def test_hysteresis_keeps_ambiguous_frames_inside_speech() -> None:
     chunk = _chunk([0.4] * 10 + [0.8] * 10 + [0.4] * 10 + [0.0] * 20)
     assert list(
-        _ProbabilityVad().segment(
+        _segment_stream(
+            _ProbabilityVad(),
             AudioStream([chunk], batch_size=len(chunk.waveforms)),
             16_000,
             min_speech_duration_ms=0,
@@ -186,15 +201,19 @@ def test_finishing_a_row_ignores_padding() -> None:
     tail[0, :320] = 0.9
     last = AudioChunk(tail, np.array([320, 0], dtype=np.int64))
     spans = list(
-        _ProbabilityVad().segment(
-            AudioStream([first, last], batch_size=2), 16_000, min_speech_duration_ms=0, speech_pad_ms=0
+        _segment_stream(
+            _ProbabilityVad(),
+            AudioStream([first, last], batch_size=2),
+            16_000,
+            min_speech_duration_ms=0,
+            speech_pad_ms=0,
         )
     )
     assert sorted(spans) == [DetectedSpan(0, 0, 1920), DetectedSpan(1, 0, 320)]
 
 
 def test_empty_stream() -> None:
-    assert list(_ProbabilityVad().segment(AudioStream([], batch_size=2), 16_000)) == []
+    assert list(_segment_stream(_ProbabilityVad(), AudioStream([], batch_size=2), 16_000)) == []
 
 
 def test_producer_can_reuse_its_audio_buffer() -> None:
@@ -223,7 +242,8 @@ def test_padding_does_not_wait_for_the_next_speech_to_end() -> None:
         consumed.append(1)
         yield _chunk([0.9] * 10)
 
-    results = _ProbabilityVad().segment(
+    results = _segment_stream(
+        _ProbabilityVad(),
         AudioStream(chunks(), batch_size=1),
         16_000,
         min_speech_duration_ms=50,
@@ -238,12 +258,16 @@ def test_padding_does_not_wait_for_the_next_speech_to_end() -> None:
 def test_audio_stream_is_one_shot_and_tracks_recording_ends() -> None:
     audio = np.zeros((2, 160), dtype=np.float32)
     first = AudioChunk(audio, np.array([160, 37], dtype=np.int64))
+    empty = AudioChunk(audio[:, :0], np.zeros(2, dtype=np.int64))
     last = AudioChunk(audio, np.array([160, 0], dtype=np.int64))
-    stream = AudioStream([first, last], batch_size=2)
+    stream = AudioStream([first, empty, last], batch_size=2)
     np.testing.assert_array_equal(stream.lengths, [0, 0])
     np.testing.assert_array_equal(stream.ended, [False, False])
     assert iter(stream) is stream
     assert next(iter(stream)) is first
+    np.testing.assert_array_equal(stream.lengths, [160, 37])
+    np.testing.assert_array_equal(stream.ended, [False, True])
+    assert next(stream) is empty
     np.testing.assert_array_equal(stream.lengths, [160, 37])
     np.testing.assert_array_equal(stream.ended, [False, True])
     assert next(iter(stream)) is last
@@ -278,7 +302,7 @@ def test_pyannote_hamming_overlap_preserves_completed_rows_and_excludes_extended
         [AudioChunk(np.zeros((2, length), dtype=np.float32), np.array([length, 160000], dtype=np.int64))],
         batch_size=2,
     )
-    blocks = list(vad._iter_probabilities(stream, 16000))
+    blocks = list(vad.iter_probabilities(stream, 16000))
     actual = np.concatenate([block.probabilities for block in blocks], axis=1)
     weights = np.hamming(589)
     overlap = 589 - hop_frames

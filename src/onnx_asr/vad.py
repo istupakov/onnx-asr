@@ -65,7 +65,7 @@ class AudioStream(Iterator[AudioChunk]):
             self.ended[:] = True
             raise StopIteration
         self.lengths += chunk.lengths
-        self.ended = chunk.lengths < chunk.waveforms.shape[1]
+        self.ended |= chunk.lengths < chunk.waveforms.shape[1]
         return chunk
 
     def windows(self, window_size: int, hop_size: int) -> Iterator[tuple[int, npt.NDArray[np.float32]]]:
@@ -106,6 +106,26 @@ class DetectedSpan(NamedTuple):
     end_sample: int
 
 
+class VadFrameChunk(NamedTuple):
+    """Speech probabilities and completed recording lengths for a batch."""
+
+    start_sample: int
+    step_samples: int | None
+    probabilities: npt.NDArray[np.float32]
+    valid_frames: npt.NDArray[np.int64]
+    end_samples: npt.NDArray[np.int64]  # -1 for rows that do not end in this chunk.
+
+
+class ProbabilityChunk(NamedTuple):
+    """Speech probabilities [batch, frames] on an absolute sample grid."""
+
+    start_sample: int
+    step_samples: int
+    probabilities: npt.NDArray[np.float32]
+    valid_frames: npt.NDArray[np.int64] | None = None
+    last_chunk: npt.NDArray[np.bool_] | None = None
+
+
 class Vad(Protocol):
     """VAD consuming successive chunks of a fixed batch of recordings."""
 
@@ -113,28 +133,14 @@ class Vad(Protocol):
     """Accepted model rates, preferred rate first."""
 
     @abstractmethod
-    def segment(
-        self,
-        stream: AudioStream,
-        sample_rate: Literal[8_000, 16_000],
-        **kwargs: Unpack[SegmentationOptions],
-    ) -> Iterator[DetectedSpan]:
-        """Segment audio stream.
+    def iter_probabilities(
+        self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
+    ) -> Iterator[ProbabilityChunk]:
+        """Yield model probabilities for successive chunks of the batch.
 
-        Spans are ordered within a recording; recordings may interleave.
-        Windowed models may require seconds of lookahead.
+        For each recording, valid frames form one continuous grid with a fixed step.
         """
         ...
-
-
-class _ProbabilityChunk(NamedTuple):
-    """Speech probabilities [batch, frames] on an absolute sample grid."""
-
-    start_sample: int
-    step_samples: int
-    probabilities: npt.NDArray[np.float32]
-    lengths: npt.NDArray[np.int64] | None = None
-    finished: npt.NDArray[np.bool_] | None = None
 
 
 class _Segmenter:
@@ -163,7 +169,6 @@ class _Segmenter:
         self.best_pause: tuple[int, int] | None = None
         self.pending: tuple[int, int] | None = None
         self.last_end = 0
-        self.finished = False
 
     def _accept(self, start: int, end: int) -> list[tuple[int, int]]:
         result = []
@@ -234,7 +239,6 @@ class _Segmenter:
 
     def finish(self, length: int) -> list[tuple[int, int]]:
         """Close this row once, after its last probability has been processed."""
-        self.finished = True
         result = []
         if self.start is not None and length - self.start > self.min_speech:
             result.extend(self._accept(self.start, length))
@@ -244,47 +248,52 @@ class _Segmenter:
         return result
 
 
-class BaseVad(Vad):
-    """Shared streaming segmentation; models only produce speech probabilities."""
-
-    @abstractmethod
-    def _iter_probabilities(
-        self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
-    ) -> Iterator[_ProbabilityChunk]: ...
-
-    def segment(
-        self,
-        stream: AudioStream,
-        sample_rate: Literal[8_000, 16_000],
-        **kwargs: Unpack[SegmentationOptions],
-    ) -> Iterator[DetectedSpan]:
-        """Segment audio stream using shared postprocessing."""
-        segmenters = [_Segmenter(sample_rate, **kwargs) for _ in stream.lengths]
-        for start, step, probabilities, lengths, finished in self._iter_probabilities(stream, sample_rate):
-            for index, segmenter in enumerate(segmenters):
-                if segmenter.finished:
-                    continue
-                length = int(stream.lengths[index])
-                count = None if lengths is None else lengths[index]
-                for sample, probability in zip(range(start, length, step), probabilities[index, :count], strict=False):
-                    yield from (
-                        DetectedSpan(index, begin, end)
-                        for begin, end in segmenter.process(float(probability), sample, step)
-                    )
-                if finished is None:
-                    done = stream.ended[index] and start + probabilities.shape[1] * step >= length
-                else:
-                    done = finished[index]
-                if done:
-                    yield from (DetectedSpan(index, begin, end) for begin, end in segmenter.finish(length))
-        for index, segmenter in enumerate(segmenters):
-            if not segmenter.finished:
-                yield from (
-                    DetectedSpan(index, begin, end) for begin, end in segmenter.finish(int(stream.lengths[index]))
-                )
+def segment_chunks(
+    chunks: Iterable[VadFrameChunk],
+    sample_rate: Literal[8_000, 16_000],
+    *,
+    batch_size: int,
+    **kwargs: Unpack[SegmentationOptions],
+) -> Iterator[DetectedSpan]:
+    """Yield speech spans from VAD probability chunks."""
+    segmenters = [_Segmenter(sample_rate, **kwargs) for _ in range(batch_size)]
+    for start, step, probabilities, valid_frames, end_samples in chunks:
+        for index, (segmenter, count, end) in enumerate(zip(segmenters, valid_frames, end_samples, strict=True)):
+            if step is not None:
+                for frame, probability in enumerate(probabilities[index, :count]):
+                    for begin, stop in segmenter.process(float(probability), start + frame * step, step):
+                        yield DetectedSpan(index, begin, stop)
+            if end >= 0:
+                for begin, stop in segmenter.finish(int(end)):
+                    yield DetectedSpan(index, begin, stop)
 
 
-class _WindowedVad(BaseVad):
+def iter_vad_frames(vad: Vad, stream: AudioStream, sample_rate: Literal[8_000, 16_000]) -> Iterator[VadFrameChunk]:
+    """Yield model probabilities with valid frame counts and exact recording ends."""
+    closed = np.zeros_like(stream.ended)
+    for start, step, probabilities, model_valid_frames, last_chunk in vad.iter_probabilities(stream, sample_rate):
+        frame_count = probabilities.shape[1]
+        valid_frames = np.clip((stream.lengths - start + step - 1) // step, 0, frame_count)
+        if model_valid_frames is not None:
+            valid_frames = np.minimum(valid_frames, model_valid_frames)
+        valid_frames[closed] = 0
+        if last_chunk is None:
+            last_chunk = stream.ended & (start + frame_count * step >= stream.lengths)
+        done = last_chunk & ~closed
+        closed |= done
+        yield VadFrameChunk(start, step, probabilities, valid_frames, np.where(done, stream.lengths, -1))
+
+    if not closed.all():
+        yield VadFrameChunk(
+            0,
+            None,
+            np.empty((len(closed), 0), dtype=np.float32),
+            np.zeros_like(stream.lengths),
+            np.where(closed, -1, stream.lengths),
+        )
+
+
+class WindowedVad(Vad):
     """Trim context from overlapping windows and retain incomplete tails."""
 
     _step_samples: ClassVar[int]
@@ -302,9 +311,10 @@ class _WindowedVad(BaseVad):
         self, waveforms: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64]
     ) -> npt.NDArray[np.float32]: ...
 
-    def _iter_probabilities(
+    def iter_probabilities(
         self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
-    ) -> Iterator[_ProbabilityChunk]:
+    ) -> Iterator[ProbabilityChunk]:
+        """Predict probabilities and merge frames across overlapping windows."""
         step = self._step_samples
         window_size = self._window_size
         context = self._context_frames
@@ -328,13 +338,13 @@ class _WindowedVad(BaseVad):
                 output[:, :count] = np.where(
                     (stream.lengths > previous_end)[:, None], output[:, :count], pending[:, :count]
                 )
-            valid_frames = self._frame_lengths(remaining)
-            valid = np.clip(valid_frames - left, 0, output.shape[1])
-            finished = stream.ended & (valid_frames <= right)
-            yield _ProbabilityChunk(start + left * step, step, output, valid, finished)
+            remaining_frames = self._frame_lengths(remaining)
+            valid_frames = np.clip(remaining_frames - left, 0, output.shape[1])
+            last_chunk = stream.ended & (remaining_frames <= right)
+            yield ProbabilityChunk(start + left * step, step, output, valid_frames, last_chunk)
             pending = probabilities[:, right:]
             pending_start = start + right * step
             previous_end = start + window_size
         if pending is not None:
-            valid = np.clip(self._frame_lengths(stream.lengths) - pending_start // step, 0, pending.shape[1])
-            yield _ProbabilityChunk(pending_start, step, pending, valid)
+            valid_frames = np.clip(self._frame_lengths(stream.lengths) - pending_start // step, 0, pending.shape[1])
+            yield ProbabilityChunk(pending_start, step, pending, valid_frames)

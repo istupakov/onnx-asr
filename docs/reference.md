@@ -118,7 +118,13 @@ supplied intervals. Both return results with token-level details when available.
     options:
       heading_level: 4
       merge_init_into_class: false
-      members: [segment]
+      members: [segment, process]
+
+::: onnx_asr.adapters.VadResult
+    options:
+      heading_level: 4
+      show_signature: false
+      members: [probabilities, duration, first_frame_time, frame_step, segment]
 
 ::: onnx_asr.vad.SegmentationOptions
     options:
