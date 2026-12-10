@@ -6,10 +6,9 @@ from typing import ClassVar
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import _WindowedVad
 
@@ -31,9 +30,7 @@ class MarbleNetVad(_WindowedVad):
         onnx_options: OnnxSessionOptions,
     ):
         """Create model with unnormalized NeMo mel features."""
-        self._model = rt.InferenceSession(
-            model_files["model"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
+        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
         self._preprocessor = preprocessor_factory("nemo80_vad")
 
     @staticmethod

@@ -5,10 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor
-from onnx_asr.onnx import OnnxSessionOptions, Provider
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.se import SpeakerEmbedding
 from onnx_asr.utils import is_float32_array
 
@@ -30,7 +29,7 @@ class WespeakerEmbeddings(SpeakerEmbedding):
             onnx_options: Options for onnxruntime InferenceSession.
 
         """
-        self._model = rt.InferenceSession(model_files["model"], **onnx_options)
+        self._model = create_onnx_session(model_files["model"], onnx_options)
         self._preprocessor = preprocessor_factory("wespeaker")
 
     @staticmethod

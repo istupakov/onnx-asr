@@ -5,10 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 
@@ -41,9 +40,7 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(
-            model_files["model"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
+        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
         # Some convolutional CTC exports omit the length input.
         self._model_has_length = any(i.name == "length" for i in self._model.get_inputs())
 
@@ -70,10 +67,8 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(
-            model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-        self._decoder_joint = rt.InferenceSession(model_files["decoder_joint"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._decoder_joint = create_onnx_session(model_files["decoder_joint"], onnx_options)
 
     @property
     def _max_tokens_per_step(self) -> int:
@@ -135,10 +130,8 @@ class NemoConformerAED(_NemoConformer):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._encoder = rt.InferenceSession(
-            model_files["encoder"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
-        self._decoder = rt.InferenceSession(model_files["decoder"], **onnx_options)
+        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
 
         self._tokens = {token: id for id, token in self._vocab.items()}
         self._eos_token_id = self._tokens["<|endoftext|>"]

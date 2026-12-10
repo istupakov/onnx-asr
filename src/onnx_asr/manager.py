@@ -1,8 +1,7 @@
 """Create models and adapters from resolved model files."""
 
 import warnings
-from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Literal
 
 import onnxruntime as rt
 from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]
@@ -11,7 +10,7 @@ from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter, VadAdapter
 from onnx_asr.asr import Asr, Preprocessor
 from onnx_asr.model_specs import AsrTypes, VadTypes
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, get_onnx_providers, update_onnx_providers
+from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, get_onnx_providers, update_onnx_providers
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, IdentityPreprocessor, OnnxPreprocessor
 from onnx_asr.preprocessors.resampler import Resampler
@@ -22,97 +21,91 @@ _TROUBLESHOOTING_URL = "https://istupakov.github.io/onnx-asr/troubleshooting/"
 
 
 class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
-    """Preprocessor runtime config."""
+    """ONNX session options and runtime settings for feature extraction."""
 
     max_concurrent_workers: int | None
-    """Max parallel preprocessing threads (None - auto, 1 - without parallel processing)."""
+    """Maximum parallel preprocessing workers. Defaults to 1 (no parallel processing).
+
+    Set to None to use Python's default worker count.
+    """
 
     use_numpy_preprocessors: bool | None
     """Use NumPy preprocessors instead of ONNX.
 
-    With the default value of None, NumPy is used when the first preprocessor provider
-    is CPUExecutionProvider or no preprocessor providers are selected.
+    By default (None), use NumPy if the first preprocessor provider is
+    CPUExecutionProvider or no preprocessor providers are specified.
     """
 
     use_conv_preprocessors: bool | None
-    """Use Conv-based STFT in ONNX preprocessors.
+    """Use convolution instead of the standard STFT operator in ONNX preprocessors.
 
-    op.STFT has no kernel in the CUDA execution provider (the STFT node falls
-    back to CPU with host/device copies around it). The Conv-based graph runs
-    natively on every provider.
-    None enables this automatically when NumPy preprocessors are disabled.
+    None selects the convolution-based graph. This option has no effect on NumPy preprocessors.
     """
 
 
 class Manager:
-    """Create ASR, VAD, and speaker embedding models using a resolver.
+    """Create ASR, VAD, and speaker embedding models from resolved exports.
 
-    Reuse a manager to apply the same ONNX Runtime, preprocessing, and resampling
-    settings to multiple models. The resolver selects the model class and files.
+    Reuse a manager to share runtime settings across models. A component's
+    TensorRT profile replaces the manager's profile for that component.
+    Unspecified profile fields use the global TensorRT defaults.
     """
 
     def __init__(
         self,
-        sess_options: rt.SessionOptions | None = None,
-        providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
-        provider_options: Sequence[dict[Any, Any]] | None = None,
+        onnx_config: OnnxSessionOptions | None = None,
         *,
         preprocessor_config: PreprocessorRuntimeConfig | None = None,
         resampler_config: OnnxSessionOptions | None = None,
     ) -> None:
-        """Set the runtime defaults for models created by this manager.
+        """Configure the default model, preprocessing, and resampling sessions.
 
         Args:
-            sess_options: Default ONNX Runtime session options.
-            providers: Default execution providers. If omitted, use the providers
-                in `sess_options` if set, otherwise those available in ONNX Runtime.
-            provider_options: Options corresponding to the explicit provider list.
-                Ignored when no providers are passed.
-            preprocessor_config: Preprocessor ONNX options and runtime settings.
-                The runtime settings are consumed from the supplied dictionary.
-            resampler_config: ONNX options for resampling. If omitted, derive them
-                from the manager defaults, excluding unsupported providers.
+            onnx_config: Default session settings. Without a provider list, ignore
+                `provider_options` and use the providers selected in `sess_options`,
+                if any, or the ONNX Runtime default (CPU).
+                Prefer an explicit provider list: providers selected in `sess_options`
+                bypass automatic provider filtering and TensorRT shape profiles.
+            preprocessor_config: Preprocessing flags and session options. Flags
+                alone retain the default session settings; explicit session
+                options replace them.
+            resampler_config: Session options for resampling. If omitted, use the
+                default session settings, excluding TensorRT providers.
 
         """
+        self.default_onnx_config: OnnxSessionOptions = onnx_config.copy() if onnx_config is not None else {}
+        sess_options = self.default_onnx_config.get("sess_options")
         has_providers = getattr(sess_options, "has_providers", None)
         has_session_providers = has_providers is not None and has_providers()
         if has_session_providers:
             warnings.warn(
                 "onnx-asr: Automatic provider filtering and TensorRT shape profiles do not apply to providers "
-                "selected in the top-level sess_options. To keep these defaults, select providers with providers=. "
-                "If you need SessionOptions to select providers for the model, pass them via "
-                'asr_config={"sess_options": options} so they do not affect preprocessing or resampling.',
+                "selected in the top-level sess_options. To use these defaults, select providers via the providers "
+                "argument. To select providers through SessionOptions for the model session only, set sess_options "
+                "in the model's session configuration.",
                 stacklevel=2,
             )
-        if not providers:
-            provider_options = None
-            if not has_session_providers:
-                default_providers: list[str] = rt.get_available_providers()
-                if default_providers and default_providers[0] == "AzureExecutionProvider":
-                    default_providers.pop(0)
-                providers = default_providers
+        if not self.default_onnx_config.get("providers"):
+            self.default_onnx_config["providers"] = None
+            self.default_onnx_config["provider_options"] = None
 
-        self.default_onnx_config: OnnxSessionOptions = {
-            "sess_options": sess_options,
-            "providers": providers,
-            "provider_options": provider_options,
-        }
+        preprocessor_options: PreprocessorRuntimeConfig = (
+            preprocessor_config.copy() if preprocessor_config is not None else {}
+        )
+        self.preprocessor_max_workers = preprocessor_options.pop("max_concurrent_workers", 1)
+        self.use_numpy_preprocessors = preprocessor_options.pop("use_numpy_preprocessors", None)
+        self.use_conv_preprocessors = preprocessor_options.pop("use_conv_preprocessors", None)
 
-        if preprocessor_config is None:
-            preprocessor_config = {}
-
-        self.preprocessor_max_workers = preprocessor_config.pop("max_concurrent_workers", 1)
-        self.use_numpy_preprocessors = preprocessor_config.pop("use_numpy_preprocessors", None)
-        self.use_conv_preprocessors = preprocessor_config.pop("use_conv_preprocessors", None)
-
-        self.preprocessor_config = preprocessor_config or update_onnx_providers(
+        self.preprocessor_config = preprocessor_options or update_onnx_providers(
             self.default_onnx_config,
             new_options={"TensorrtExecutionProvider": {"trt_fp16_enable": False}},
         )
 
-        providers = get_onnx_providers(self.preprocessor_config)
+        preprocessor_providers = get_onnx_providers(self.preprocessor_config)
         if self.use_numpy_preprocessors is None:
-            self.use_numpy_preprocessors = not providers or providers[0] == "CPUExecutionProvider"
+            self.use_numpy_preprocessors = (
+                not preprocessor_providers or preprocessor_providers[0] == "CPUExecutionProvider"
+            )
         if self.use_conv_preprocessors is None:
             self.use_conv_preprocessors = self.use_numpy_preprocessors is False
 
@@ -122,6 +115,12 @@ class Manager:
             )
         self.resampler_config = resampler_config
 
+    def _with_tensorrt_profile(self, config: OnnxSessionOptions) -> OnnxSessionOptions:
+        profile = self.default_onnx_config.get("tensorrt_profile")
+        if profile is None or config.get("tensorrt_profile") is not None:
+            return config
+        return {**config, "tensorrt_profile": profile}
+
     def _create_preprocessor(self, name: str) -> Preprocessor:
         if name == "identity":
             return IdentityPreprocessor()
@@ -129,30 +128,22 @@ class Manager:
         preprocessor: Preprocessor
         if self.use_numpy_preprocessors:
             preprocessor = create_numpy_preprocessor(name)
-        elif self.use_conv_preprocessors:
-            preprocessor = OnnxPreprocessor(f"{name}_conv", self.preprocessor_config)
         else:
-            preprocessor = OnnxPreprocessor(name, self.preprocessor_config)
+            preprocessor_name = f"{name}_conv" if self.use_conv_preprocessors else name
+            preprocessor = OnnxPreprocessor(preprocessor_name, self._with_tensorrt_profile(self.preprocessor_config))
 
         if self.preprocessor_max_workers == 1:
             return preprocessor
         return ConcurrentPreprocessor(preprocessor, self.preprocessor_max_workers)
 
     def _create_resampler(self, sample_rate: Literal[8000, 16000]) -> Resampler:
-        return Resampler(sample_rate, self.resampler_config)
+        return Resampler(sample_rate, self._with_tensorrt_profile(self.resampler_config))
 
     def _create_asr_adapter(self, asr: Asr) -> TextResultsAsrAdapter:
         return TextResultsAsrAdapter(asr, self._create_resampler(asr._get_sample_rate()))
 
     def _create_se_adapter(self, se: SpeakerEmbedding) -> SeAdapter:
         return SeAdapter(se, self._create_resampler(se._get_sample_rate()))
-
-    def _prepare_default_onnx_config(
-        self, excluded_providers: Sequence[str | Provider], quantization: str | None = None
-    ) -> OnnxSessionOptions:
-        if quantization is not None:
-            excluded_providers = list(set(excluded_providers) | set(TensorRtOptions.get_provider_names()))
-        return update_onnx_providers(self.default_onnx_config, excluded_providers=excluded_providers)
 
     @staticmethod
     def _add_onnxruntime_load_note(exc: OnnxRuntimeFail, *, from_hf_cache: bool) -> None:
@@ -182,15 +173,17 @@ class Manager:
 
         Args:
             resolver: Resolver for the ASR model specification and files.
-            quantization: Export variant to load, or `None` for the default.
-            config: ONNX options for the ASR model in place of the manager defaults.
+            quantization: Export variant to load, or `None` to use the model specification's default.
+            config: Session options for the model only, replacing the default model session options.
 
         """
         if config is None:
-            config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
+            config = update_onnx_providers(
+                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
+            )
         model_files = resolver.resolve_model(quantization=quantization)
         try:
-            asr = resolver.model_type(model_files, self._create_preprocessor, config)
+            asr = resolver.model_type(model_files, self._create_preprocessor, self._with_tensorrt_profile(config))
         except OnnxRuntimeFail as exc:
             self._add_onnxruntime_load_note(exc, from_hf_cache=resolver.local_dir is None)
             raise
@@ -208,13 +201,19 @@ class Manager:
 
         Args:
             resolver: Resolver for the VAD model specification and files.
-            quantization: Export variant to load, or `None` for the default.
-            config: ONNX options for the VAD model in place of the manager defaults.
+            quantization: Export variant to load, or `None` to use the model specification's default.
+            config: Session options for the model only, replacing the default model session options.
 
         """
         if config is None:
-            config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
-        vad = resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
+            config = update_onnx_providers(
+                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
+            )
+        vad = resolver.model_type(
+            resolver.resolve_model(quantization=quantization),
+            self._create_preprocessor,
+            self._with_tensorrt_profile(config),
+        )
         return VadAdapter(vad, self._create_resampler)
 
     def create_se(
@@ -228,12 +227,18 @@ class Manager:
 
         Args:
             resolver: Resolver for the speaker embedding model specification and files.
-            quantization: Export variant to load, or `None` for the default.
-            config: ONNX options for the embedding model in place of the manager defaults.
+            quantization: Export variant to load, or `None` to use the model specification's default.
+            config: Session options for the model only, replacing the default model session options.
 
         """
         if config is None:
-            config = self._prepare_default_onnx_config(resolver.model_type._get_excluded_providers(), quantization)
+            config = update_onnx_providers(
+                self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
+            )
         return self._create_se_adapter(
-            resolver.model_type(resolver.resolve_model(quantization=quantization), self._create_preprocessor, config)
+            resolver.model_type(
+                resolver.resolve_model(quantization=quantization),
+                self._create_preprocessor,
+                self._with_tensorrt_profile(config),
+            )
         )

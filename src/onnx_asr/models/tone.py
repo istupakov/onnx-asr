@@ -6,10 +6,9 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-import onnxruntime as rt
 
 from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.utils import is_float16_array, is_float32_array
 
 
@@ -23,9 +22,7 @@ class TOneCtc(_AsrWithCtcDecoding):
         onnx_options: OnnxSessionOptions,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = rt.InferenceSession(
-            model_files["model"], **TensorRtOptions.add_profile(onnx_options, self._encoder_shapes)
-        )
+        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
 
         shapes = {x.name: x.shape for x in self._model.get_inputs()}
         self._chunk_size = shapes["signal"][1]

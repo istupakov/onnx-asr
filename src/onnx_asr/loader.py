@@ -7,8 +7,8 @@ from typing import Any
 
 import onnxruntime as rt
 
-from onnx_asr import manager
 from onnx_asr.adapters import TextResultsAsrAdapter, VadAdapter
+from onnx_asr.manager import Manager, PreprocessorRuntimeConfig
 from onnx_asr.model_specs import (
     AsrNames,
     AsrTypeNames,
@@ -17,7 +17,7 @@ from onnx_asr.model_specs import (
     create_asr_resolver,
     create_vad_resolver,
 )
-from onnx_asr.onnx import OnnxSessionOptions, Provider
+from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtProfile
 
 
 def load_model(
@@ -31,8 +31,9 @@ def load_model(
     sess_options: rt.SessionOptions | None = None,
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
+    tensorrt_profile: TensorRtProfile | None = None,
     asr_config: OnnxSessionOptions | None = None,
-    preprocessor_config: manager.PreprocessorRuntimeConfig | None = None,
+    preprocessor_config: PreprocessorRuntimeConfig | None = None,
     resampler_config: OnnxSessionOptions | None = None,
     cpu_preprocessing: bool | None = None,
 ) -> TextResultsAsrAdapter:
@@ -40,43 +41,26 @@ def load_model(
 
     Args:
         model: Model name, model type, Hugging Face repository ID, or local directory
-            starting with `./`. In the last case, the type is read from `config.json`.
-            Supported model names and types include:
-
-                GigaAM v2 (`gigaam-v2-ctc` | `gigaam-v2-rnnt`)
-                GigaAM v3 (`gigaam-v3-ctc` | `gigaam-v3-rnnt` |
-                           `gigaam-v3-e2e-ctc` | `gigaam-v3-e2e-rnnt`)
-                GigaAM v4 (`gigaam-v4-ctc` | `gigaam-v4-e2e-ctc` |
-                           `gigaam-v4-rnnt` | `gigaam-v4-e2e-rnnt`)
-                GigaAM Multilingual (`gigaam-multilingual-ctc` | `gigaam-multilingual-large-ctc`)
-                GigaAM Multilingual v2 (`gigaam-multilingual-v2-rnnt` | `gigaam-multilingual-v2-e2e-rnnt`)
-                Kaldi Transducer (`kaldi-rnnt`)
-                NeMo Conformer (`nemo-conformer-ctc` | `nemo-conformer-rnnt` | `nemo-conformer-tdt` |
-                                `nemo-conformer-aed`)
-                NeMo FastConformer Hybrid Large Ru P&C (`nemo-fastconformer-ru-ctc` |
-                                                        `nemo-fastconformer-ru-rnnt`)
-                NeMo Parakeet 0.6B En (`nemo-parakeet-ctc-0.6b` | `nemo-parakeet-rnnt-0.6b` |
-                                       `nemo-parakeet-tdt-0.6b-v2`)
-                NeMo Parakeet 0.6B Multilingual (`nemo-parakeet-tdt-0.6b-v3`)
-                NeMo Canary (`nemo-canary-1b-v2`)
-                T-One (`t-one-ctc` | `t-tech/t-one`)
-                Vosk (`vosk` | `alphacep/vosk-model-ru` | `alphacep/vosk-model-small-ru`)
-                Wav2Vec2 CTC (`wav2vec2-ctc`)
-                Whisper exported with onnxruntime (`whisper-ort` | `whisper-base`)
-                Whisper exported with Optimum (`whisper` or a repository ID such as
-                                               `onnx-community/whisper-large-v3-turbo`)
-        path: Local model directory or download destination. Omit when `model` is a local path.
-        repo_id: Explicit Hugging Face repository ID. If `model` is omitted, read the type from `config.json`.
-        revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
+            starting with `./`. The model type is read from `config.json` when
+            `model` is a local directory, an unregistered repository ID, or `None`.
+            See [supported model names](https://istupakov.github.io/onnx-asr/supported-models/#supported-model-names)
+            and [model types](https://istupakov.github.io/onnx-asr/supported-models/#supported-model-types).
+        path: Local directory or download destination. Omit when `model` is a local path.
+        repo_id: Hugging Face repository ID. Overrides the default repository for the model.
+        revision: Hugging Face branch, tag, or commit hash. Ignored for local files.
         subfolder: Exact relative directory within the repository or local directory.
             `None` uses the default subfolder, and `""` selects the root.
-        quantization: Model quantization (`None` | `int8` | ... ).
-        sess_options: Default SessionOptions for onnxruntime.
-        providers: Default providers for onnxruntime.
-        provider_options: Options corresponding to the explicit providers list. Ignored without providers.
-        asr_config: ASR ONNX config.
-        preprocessor_config: Preprocessor ONNX and concurrency config.
-        resampler_config: Resampler ONNX config.
+        quantization: Export variant (e.g. `int8` or `fp16`). `None` uses the default variant.
+        sess_options: Default ONNX Runtime session options.
+        providers: Execution providers in priority order. If omitted, use
+            the providers selected in `sess_options` or the ONNX Runtime default (CPU).
+        provider_options: One options dictionary per provider, in the same order.
+            When supplied, `providers` must contain names only. Ignored without providers.
+        tensorrt_profile: TensorRT shape overrides for this load. A profile in a component's
+            session options takes precedence.
+        asr_config: Session options for the ASR model only, replacing the default model session options.
+        preprocessor_config: Preprocessor ONNX options and runtime settings.
+        resampler_config: ONNX options for resampling.
         cpu_preprocessing: Deprecated and ignored, use `preprocessor_config` and `resampler_config` instead.
 
     Returns:
@@ -93,16 +77,18 @@ def load_model(
             stacklevel=2,
         )
 
-    model_manager = manager.Manager(
-        sess_options,
-        providers,
-        provider_options,
+    manager = Manager(
+        onnx_config={
+            "sess_options": sess_options,
+            "providers": providers,
+            "provider_options": provider_options,
+            "tensorrt_profile": tensorrt_profile,
+        },
         preprocessor_config=preprocessor_config,
         resampler_config=resampler_config,
     )
-
     resolver = create_asr_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
-    return model_manager.create_asr(resolver, quantization=quantization, config=asr_config)
+    return manager.create_asr(resolver, quantization=quantization, config=asr_config)
 
 
 def load_vad(
@@ -116,28 +102,34 @@ def load_vad(
     sess_options: rt.SessionOptions | None = None,
     providers: Sequence[str | Provider | tuple[str | Provider, dict[Any, Any]]] | None = None,
     provider_options: Sequence[dict[Any, Any]] | None = None,
+    tensorrt_profile: TensorRtProfile | None = None,
     vad_config: OnnxSessionOptions | None = None,
-    preprocessor_config: manager.PreprocessorRuntimeConfig | None = None,
+    preprocessor_config: PreprocessorRuntimeConfig | None = None,
     resampler_config: OnnxSessionOptions | None = None,
 ) -> VadAdapter:
     """Load VAD model.
 
     Args:
         model: Model name, model type, Hugging Face repository ID, or local directory
-            starting with `./`. In the last case, the type is read from `config.json`.
-            Pass `None` to read the type from `config.json`.
-        path: Local model directory or download destination. Omit when `model` is a local path.
-        repo_id: Explicit Hugging Face repository ID.
-        revision: Hugging Face branch, tag or commit hash. Ignored when loading local files.
+            starting with `./`. The model type is read from `config.json` when
+            `model` is a local directory, an unregistered repository ID, or `None`.
+            See [supported VAD names and types](https://istupakov.github.io/onnx-asr/supported-models/#supported-vad-names).
+        path: Local directory or download destination. Omit when `model` is a local path.
+        repo_id: Hugging Face repository ID. Overrides the default repository for the model.
+        revision: Hugging Face branch, tag, or commit hash. Ignored for local files.
         subfolder: Exact relative directory within the repository or local directory.
             `None` uses the default subfolder, and `""` selects the root.
-        quantization: Model quantization (`None` | `int8` | ... ).
-        sess_options: Optional SessionOptions for onnxruntime.
-        providers: Optional providers for onnxruntime.
-        provider_options: Options corresponding to the explicit providers list. Ignored without providers.
-        vad_config: VAD ONNX config.
-        preprocessor_config: Preprocessor ONNX and concurrency config.
-        resampler_config: Resampler ONNX config.
+        quantization: Export variant (e.g. `int8` or `fp16`). `None` uses the default variant.
+        sess_options: Default ONNX Runtime session options.
+        providers: Execution providers in priority order. If omitted, use
+            the providers selected in `sess_options` or the ONNX Runtime default (CPU).
+        provider_options: One options dictionary per provider, in the same order.
+            When supplied, `providers` must contain names only. Ignored without providers.
+        tensorrt_profile: TensorRT shape overrides for this load. A profile in a component's
+            session options takes precedence.
+        vad_config: Session options for the VAD model only, replacing the default model session options.
+        preprocessor_config: Preprocessor ONNX options and runtime settings.
+        resampler_config: ONNX options for resampling.
 
     Returns:
         Loaded VAD model.
@@ -146,16 +138,15 @@ def load_vad(
         utils.ModelLoadingError: Model loading error (onnx-asr specific).
 
     """
-    model_manager = manager.Manager(
-        sess_options,
-        providers,
-        provider_options,
+    manager = Manager(
+        onnx_config={
+            "sess_options": sess_options,
+            "providers": providers,
+            "provider_options": provider_options,
+            "tensorrt_profile": tensorrt_profile,
+        },
         preprocessor_config=preprocessor_config,
         resampler_config=resampler_config,
     )
     resolver = create_vad_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
-    return model_manager.create_vad(
-        resolver,
-        quantization=quantization,
-        config=vad_config,
-    )
+    return manager.create_vad(resolver, quantization=quantization, config=vad_config)
