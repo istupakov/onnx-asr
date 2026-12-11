@@ -69,30 +69,43 @@ class TensorRtOptions:
         transform_shapes: Callable[..., str],
         *,
         profile: TensorRtProfile | None = None,
+        waveform_samples: tuple[int, int] | None = None,
     ) -> OnnxSessionOptions:
         """Generate graph-specific shape options for the selected TensorRT providers.
 
-        Unspecified profile fields use the current global defaults. Explicit
-        provider options take precedence over generated shape options.
+        Unspecified profile fields use the current global defaults, or the
+        given 16 kHz waveform range for durations. Explicit provider options
+        take precedence over generated shape options.
         """
         overrides = profile if profile is not None else {}
-        min_shapes = transform_shapes(**{**cls.profile_min_shapes, **overrides.get("min", {})})
-        max_shapes = transform_shapes(**{**cls.profile_max_shapes, **overrides.get("max", {})})
-        opt_shapes = transform_shapes(**{**cls.profile_opt_shapes, **overrides.get("opt", {})})
+        dimensions = {
+            "min": {**cls.profile_min_shapes, **overrides.get("min", {})},
+            "opt": {**cls.profile_opt_shapes, **overrides.get("opt", {})},
+            "max": {**cls.profile_max_shapes, **overrides.get("max", {})},
+        }
+        prefixes = {"TensorrtExecutionProvider": "trt", "NvTensorRTRTXExecutionProvider": "nv"}
+        if waveform_samples is not None:
+            min_ms, max_ms = (samples // 16 for samples in waveform_samples)
+            max_override = overrides.get("max", {}).get("waveform_len_ms", max_ms)
+            if min_ms < max_ms and max_override < max_ms:
+                providers = _merge_onnx_provider_options(onnx_options)
+                if any(
+                    provider in providers and f"{prefix}_profile_max_shapes" not in providers[provider]
+                    for provider, prefix in prefixes.items()
+                ):
+                    msg = f"TensorRT profile max waveform_len_ms must cover the {max_ms} ms VAD input."
+                    raise ValueError(msg)
+            min_ms = min(max_ms, max(min_ms, overrides.get("min", {}).get("waveform_len_ms", min_ms)))
+            opt_ms = min(max_ms, max(min_ms, overrides.get("opt", {}).get("waveform_len_ms", max_ms)))
+            for point, duration in (("min", min_ms), ("opt", opt_ms), ("max", max_ms)):
+                dimensions[point]["waveform_len_ms"] = duration
 
+        shapes = {point: transform_shapes(**dims) for point, dims in dimensions.items()}
         return update_onnx_providers(
             onnx_options,
             default_options={
-                "TensorrtExecutionProvider": {
-                    "trt_profile_min_shapes": min_shapes,
-                    "trt_profile_max_shapes": max_shapes,
-                    "trt_profile_opt_shapes": opt_shapes,
-                },
-                "NvTensorRTRTXExecutionProvider": {
-                    "nv_profile_min_shapes": min_shapes,
-                    "nv_profile_max_shapes": max_shapes,
-                    "nv_profile_opt_shapes": opt_shapes,
-                },
+                provider: {f"{prefix}_profile_{point}_shapes": shape for point, shape in shapes.items()}
+                for provider, prefix in prefixes.items()
             },
         )
 
@@ -170,12 +183,15 @@ def create_onnx_session(
     onnx_options: OnnxSessionOptions,
     *,
     transform_shapes: Callable[..., str] | None = None,
+    waveform_samples: tuple[int, int] | None = None,
 ) -> rt.InferenceSession:
     """Create a session using only ONNX Runtime options and graph-specific shapes."""
     options = onnx_options.copy()
     profile = options.pop("tensorrt_profile", None)
     if transform_shapes is not None:
-        options = TensorRtOptions.add_profile(options, transform_shapes, profile=profile)
+        options = TensorRtOptions.add_profile(
+            options, transform_shapes, profile=profile, waveform_samples=waveform_samples
+        )
     return rt.InferenceSession(model, **options)
 
 

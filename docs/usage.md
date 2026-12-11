@@ -294,6 +294,11 @@ for result in model.recognize_segments("test.wav", spans):
     print(result.text)
 ```
 
+For FireRed and MarbleNet, set `window_duration_ms` in the model's `config.json`
+to change the nominal inference window (default: `10000`). This does not limit
+recording length. Use multiples of 10 ms for FireRed or 20 ms for MarbleNet;
+the current MarbleNet export supports at most `19980` ms.
+
 ### Reuse VAD probabilities
 
 > [!NOTE]

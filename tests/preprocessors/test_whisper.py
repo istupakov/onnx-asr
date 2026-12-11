@@ -8,9 +8,8 @@ import torch
 import torchaudio
 from whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, mel_filters, pad_or_trim
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.preprocessors.numpy_preprocessor import WhisperPreprocessorNumpy
-from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
+from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor, Preprocessor
 from onnx_asr.utils import pad_list
 from preprocessors import whisper
 

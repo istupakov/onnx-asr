@@ -8,9 +8,8 @@ import torch
 import torchaudio
 from nemo.collections.asr.modules import AudioToMelSpectrogramPreprocessor
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.preprocessors.numpy_preprocessor import NemoPreprocessorNumpy
-from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
+from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor, Preprocessor
 from onnx_asr.utils import pad_list
 from preprocessors import nemo
 

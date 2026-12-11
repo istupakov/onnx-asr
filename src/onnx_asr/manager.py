@@ -7,12 +7,17 @@ import onnxruntime as rt
 from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]
 
 from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter, VadAdapter
-from onnx_asr.asr import Asr, Preprocessor
+from onnx_asr.asr import Asr
 from onnx_asr.model_specs import AsrTypes, VadTypes
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, get_onnx_providers, update_onnx_providers
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
-from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, IdentityPreprocessor, OnnxPreprocessor
+from onnx_asr.preprocessors.preprocessor import (
+    ConcurrentPreprocessor,
+    IdentityPreprocessor,
+    OnnxPreprocessor,
+    Preprocessor,
+)
 from onnx_asr.preprocessors.resampler import Resampler
 from onnx_asr.resolver import Resolver
 from onnx_asr.se import SpeakerEmbedding
@@ -48,7 +53,6 @@ class Manager:
 
     Reuse a manager to share runtime settings across models. A component's
     TensorRT profile replaces the manager's profile for that component.
-    Unspecified profile fields use the global TensorRT defaults.
     """
 
     def __init__(
@@ -95,6 +99,12 @@ class Manager:
         self.preprocessor_max_workers = preprocessor_options.pop("max_concurrent_workers", 1)
         self.use_numpy_preprocessors = preprocessor_options.pop("use_numpy_preprocessors", None)
         self.use_conv_preprocessors = preprocessor_options.pop("use_conv_preprocessors", None)
+        self._preprocessor_is_automatic = (
+            not preprocessor_options
+            and self.use_numpy_preprocessors is None
+            and self.use_conv_preprocessors is None
+            and not has_session_providers
+        )
 
         self.preprocessor_config = preprocessor_options or update_onnx_providers(
             self.default_onnx_config,
@@ -121,7 +131,7 @@ class Manager:
             return config
         return {**config, "tensorrt_profile": profile}
 
-    def _create_preprocessor(self, name: str) -> Preprocessor:
+    def _create_preprocessor(self, name: str, *, waveform_samples: tuple[int, int] | None = None) -> Preprocessor:
         if name == "identity":
             return IdentityPreprocessor()
 
@@ -129,8 +139,19 @@ class Manager:
         if self.use_numpy_preprocessors:
             preprocessor = create_numpy_preprocessor(name)
         else:
-            preprocessor_name = f"{name}_conv" if self.use_conv_preprocessors else name
-            preprocessor = OnnxPreprocessor(preprocessor_name, self._with_tensorrt_profile(self.preprocessor_config))
+            use_conv = self.use_conv_preprocessors
+            if (
+                name == "firered"
+                and self._preprocessor_is_automatic
+                and get_onnx_providers(self.preprocessor_config)[:1] == ["TensorrtExecutionProvider"]
+            ):
+                # TensorRT's TF32 convolution can distort FireRed features.
+                use_conv = False
+            preprocessor = OnnxPreprocessor(
+                f"{name}_conv" if use_conv else name,
+                self._with_tensorrt_profile(self.preprocessor_config),
+                waveform_samples=waveform_samples,
+            )
 
         if self.preprocessor_max_workers == 1:
             return preprocessor

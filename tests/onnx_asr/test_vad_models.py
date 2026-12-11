@@ -7,13 +7,12 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam_vad import GigaamVad
 from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.ten import TenVad
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
-from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
+from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor, Preprocessor
 from onnx_asr.vad import AudioChunk, AudioStream, Vad, iter_vad_frames, segment_chunks
 
 ModelCase: TypeAlias = tuple[type[GigaamVad | MarbleNetVad | FireRedVad], str, int, int, list[int]]
@@ -86,7 +85,7 @@ def model(model_case: ModelCase, implementation: str, monkeypatch: pytest.Monkey
     session.run.side_effect = run
     preprocessor = create_preprocessor(name, implementation)
     monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: session)
-    return model_type({"model": Path("unused.onnx")}, lambda _name: preprocessor, {})
+    return model_type({"model": Path("unused.onnx")}, lambda _name, **_kwargs: preprocessor, {})
 
 
 @pytest.fixture(params=["numpy", "onnx", "conv"])
@@ -195,7 +194,7 @@ def test_windowed_vad_overlap_probabilities(
     session = Mock()
     session.run.side_effect = run
     monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: session)
-    model = model_type({"model": Path("unused.onnx")}, lambda _name: preprocessor, {})
+    model = model_type({"model": Path("unused.onnx")}, lambda _name, **_kwargs: preprocessor, {})
     lengths = np.array([160000, 200000, 400000], dtype=np.int64)
     signal = np.sin(np.arange(int(lengths.max()) // step, dtype=np.float32) * 0.07)
     audio = np.broadcast_to(np.repeat(signal, step), (len(lengths), int(lengths.max()))).copy()
@@ -226,7 +225,7 @@ def ten_model(implementation: str, monkeypatch: pytest.MonkeyPatch) -> tuple[Ten
 
     session.run.side_effect = run
     monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: session)
-    model = TenVad({"model": Path("unused.onnx")}, lambda _name: preprocessor, {})
+    model = TenVad({"model": Path("unused.onnx")}, lambda _name, **_kwargs: preprocessor, {})
     return model, preprocessor, session
 
 
