@@ -105,7 +105,7 @@ See the [Benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/) page for 
 
 See the [Troubleshooting Guide](https://istupakov.github.io/onnx-asr/troubleshooting/) for common issues and solutions.
 
-For more help, check the [GitHub Issues](https://github.com/istupakov/onnx-asr/issues) or open a new one.
+For questions, use [GitHub Discussions](https://github.com/istupakov/onnx-asr/discussions); for bugs and feature requests, use [GitHub Issues](https://github.com/istupakov/onnx-asr/issues). See the [contributing guide](https://github.com/istupakov/onnx-asr/blob/main/CONTRIBUTING.md) and [security policy](https://github.com/istupakov/onnx-asr/blob/main/SECURITY.md) for pull requests and private vulnerability reports, respectively.
 
 ## License
 
