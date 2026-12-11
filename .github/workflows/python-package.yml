@@ -9,6 +9,10 @@ on:
   pull_request:
     branches: ["main"]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -29,7 +33,7 @@ jobs:
       - name: Check code with Ruff
         run: uv run --extra cpu ruff check --output-format=github
       - name: Check types with MyPy
-        run: uv run --extra cpu --group docs mypy .
+        run: uv run --extra cpu mypy .
       - name: Check Jupyter outputs
         run: find . -name '*.ipynb' -exec uv run nbstripout --verify {} +
 
@@ -46,13 +50,14 @@ jobs:
         with:
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --extra cpu --group test-all --group docs
+        run: uv sync --locked --extra cpu --group test-all
 
       - name: Cache HF models
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.HF_HOME }}
-          key: ${{ runner.os }}-hf-models
+          key: ${{ runner.os }}-hf-models-${{ hashFiles('src/onnx_asr/model_specs.py') }}
+          restore-keys: ${{ runner.os }}-hf-models-
       - name: Test with pytest
         run: pytest --cov --cov-report term --cov-report xml --junitxml junit.xml -o junit_family=legacy
       - name: Upload coverage reports to Codecov
@@ -137,7 +142,8 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ${{ env.HF_HOME }}
-          key: ${{ runner.os }}-hf-models
+          key: ${{ runner.os }}-hf-models-${{ hashFiles('src/onnx_asr/model_specs.py') }}
+          restore-keys: ${{ runner.os }}-hf-models-
       - name: Test with pytest
         run: pytest ./tests/onnx_asr --junitxml junit.xml -o junit_family=legacy
       - name: Upload test results to Codecov

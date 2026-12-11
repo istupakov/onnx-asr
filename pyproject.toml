@@ -70,6 +70,7 @@ dev = [
     "ruff>=0.17.1",
     "onnx-asr[hub]",
     { include-group = "build" },
+    { include-group = "docs" },
     { include-group = "jupyter" },
     { include-group = "test" },
 ]
