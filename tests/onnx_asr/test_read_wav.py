@@ -149,10 +149,10 @@ def test_read_wav_files_wrong_sample_rate_error(tmp_path: Path) -> None:
 
 
 def test_read_wav_truncated_raises_audio_loading_error(tmp_path: Path) -> None:
-    """A WAV whose fmt chunk claims more frames than the data chunk holds raises AudioLoadingError (#170)."""
-    fmt = struct.pack("<HHLLHH", 1, 1, 16000, 32000, 2, 16)  # mono/16-bit, 1000 frames
+    """A WAV whose data chunk declares more bytes than it holds raises AudioLoadingError (#170)."""
+    fmt = struct.pack("<HHLLHH", 1, 1, 16000, 32000, 2, 16)  # PCM, mono/16-bit (no frame count here)
     fmt_chunk = b"fmt " + struct.pack("<L", len(fmt)) + fmt
-    data_chunk = b"data" + struct.pack("<L", 2000) + b"\x00\x01" * 10  # 20 bytes of samples
+    data_chunk = b"data" + struct.pack("<L", 2000) + b"\x00\x01" * 10  # declares 2000 bytes (1000 frames), holds 20
     file = tmp_path / "truncated.wav"
     with file.open("wb") as fh:
         fh.write(b"RIFF" + struct.pack("<L", 4 + len(fmt_chunk) + len(data_chunk)) + b"WAVE" + fmt_chunk + data_chunk)
