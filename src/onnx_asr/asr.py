@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import log_softmax
 
 S = TypeVar("S")
@@ -46,16 +47,6 @@ class AsrConfig(TypedDict, total=False):
     max_sequence_length: int
     language_slots: dict[str, int]
     default_language: str
-
-
-class Preprocessor(Protocol):
-    """ASR preprocessor protocol."""
-
-    def __call__(
-        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
-    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
-        """Convert waveforms to model features."""
-        ...
 
 
 class Asr(Protocol):

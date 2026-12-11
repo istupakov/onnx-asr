@@ -1,16 +1,34 @@
-"""ASR preprocessor implementations."""
+"""Preprocessor protocols and implementations."""
 
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 from pathlib import Path
+from typing import Protocol
 
 import numpy as np
 import numpy.typing as npt
 
 import onnx_asr.preprocessors
-from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.utils import is_float32_array, is_int64_array
+
+
+class Preprocessor(Protocol):
+    """Audio preprocessor protocol."""
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Convert waveforms to model features."""
+        ...
+
+
+class PreprocessorFactory(Protocol):
+    """Factory supporting explicit waveform widths."""
+
+    def __call__(self, name: str, /, *, waveform_samples: tuple[int, int]) -> Preprocessor:
+        """Create a preprocessor with the given input width limits."""
+        ...
 
 
 class IdentityPreprocessor:
@@ -26,12 +44,13 @@ class IdentityPreprocessor:
 class OnnxPreprocessor:
     """ONNX preprocessor implementation."""
 
-    def __init__(self, name: str, onnx_options: OnnxSessionOptions):
+    def __init__(self, name: str, onnx_options: OnnxSessionOptions, *, waveform_samples: tuple[int, int] | None = None):
         """Create preprocessor.
 
         Args:
             name: Preprocessor name.
             onnx_options: Options for onnxruntime InferenceSession.
+            waveform_samples: Minimum and maximum input widths in samples, if known.
 
         """
         filename = str(Path(name).with_suffix(".onnx"))
@@ -39,6 +58,7 @@ class OnnxPreprocessor:
             files(onnx_asr.preprocessors).joinpath("data").joinpath(filename).read_bytes(),
             onnx_options,
             transform_shapes=self._preprocessor_shapes,
+            waveform_samples=waveform_samples,
         )
 
     def _preprocessor_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:

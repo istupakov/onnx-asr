@@ -7,8 +7,9 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import Preprocessor, _AsrWithCtcDecoding
+from onnx_asr.asr import _AsrWithCtcDecoding
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float16_array, is_float32_array
 
 

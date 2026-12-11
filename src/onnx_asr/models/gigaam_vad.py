@@ -1,13 +1,13 @@
 """GigaAM VAD implementation."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import numpy as np
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import PreprocessorFactory
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 
@@ -15,32 +15,36 @@ from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 class GigaamVad(Vad):
     """GigaAM VAD with independent windows of 1000 feature frames."""
 
+    _feature_hop: ClassVar[int] = 160
+    _window_frames: ClassVar[int] = 1000
+    _window_size: ClassVar[int] = (_window_frames - 1) * _feature_hop + 320
+
     def __init__(
         self,
         model_files: dict[str, Path],
-        preprocessor_factory: Callable[[str], Preprocessor],
+        preprocessor_factory: PreprocessorFactory,
         onnx_options: OnnxSessionOptions,
     ):
         """Create model with the GigaAM v3/v4 preprocessor."""
         self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
-        self._preprocessor = preprocessor_factory("gigaam_v4")
+        self._preprocessor = preprocessor_factory("gigaam_v4", waveform_samples=(self._window_size, self._window_size))
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
         return []
 
-    @staticmethod
-    def _encoder_shapes(batch: int, waveform_len_ms: int) -> str:
-        frames = min(1000, max(1, waveform_len_ms // 10))
+    @classmethod
+    def _encoder_shapes(cls, batch: int, waveform_len_ms: int) -> str:
+        frames = min(cls._window_frames, max(1, waveform_len_ms // 10))
         return f"features:{batch}x64x{frames},lengths:{batch}"
 
     def iter_probabilities(
         self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
     ) -> Iterator[ProbabilityChunk]:
         """Yield speech probabilities for successive model windows."""
-        hop = 160
-        window_frames = 1000
-        window_size = (window_frames - 1) * hop + 320
+        hop = self._feature_hop
+        window_frames = self._window_frames
+        window_size = self._window_size
         step = window_frames * hop
         for start, window in stream.windows(window_size, step):
             remaining = np.maximum(stream.lengths - start, 0)

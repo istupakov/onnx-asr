@@ -1,7 +1,9 @@
 """Streaming, batched voice activity detection."""
 
+import json
 from abc import abstractmethod
 from collections.abc import Iterable, Iterator
+from pathlib import Path
 from typing import ClassVar, Literal, NamedTuple, Protocol, TypedDict, Unpack
 
 import numpy as np
@@ -297,10 +299,25 @@ class WindowedVad(Vad):
     """Trim context from overlapping windows and retain incomplete tails."""
 
     _step_samples: ClassVar[int]
-    _window_size: ClassVar[int]
-    _window_frames: ClassVar[int]
+    _window_padding: ClassVar[int] = 0
     _context_frames: ClassVar[int]
     _minimum_samples: ClassVar[int]
+
+    def __init__(self, config_path: Path | None):
+        """Read the nominal window duration before creating inference sessions."""
+        if config_path is not None:
+            with config_path.open("rt", encoding="utf-8") as f:
+                config = json.load(f)
+        else:
+            config = {}
+        duration = config.get("window_duration_ms", 10_000)
+        step_ms = self._step_samples // 16
+        context_ms = 2 * self._context_frames * step_ms
+        if type(duration) is not int or duration <= context_ms or duration % step_ms:
+            msg = f"window_duration_ms must be an integer multiple of {step_ms} ms and must exceed {context_ms} ms."
+            raise ValueError(msg)
+        self._window_frames = duration // step_ms
+        self._window_size = self._window_frames * self._step_samples + self._window_padding
 
     @staticmethod
     @abstractmethod

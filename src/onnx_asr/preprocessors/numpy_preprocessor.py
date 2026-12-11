@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 import onnx_asr.preprocessors
-from onnx_asr.asr import Preprocessor
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import ModelNotSupportedError
 
 

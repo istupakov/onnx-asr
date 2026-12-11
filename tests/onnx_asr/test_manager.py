@@ -70,6 +70,36 @@ def test_load_vad_keeps_explicit_tensorrt_for_export_variant(
     assert session.call_args.kwargs["providers"] == providers
 
 
+@pytest.mark.parametrize(
+    ("providers", "use_conv", "graph_name"),
+    [
+        (["TensorrtExecutionProvider", "CUDAExecutionProvider"], None, "firered"),
+        (["TensorrtExecutionProvider"], True, "firered_conv"),
+        (["CUDAExecutionProvider", "TensorrtExecutionProvider"], None, "firered_conv"),
+        (["NvTensorRTRTXExecutionProvider"], None, "firered_conv"),
+    ],
+)
+def test_firered_preprocessor_graph(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, providers: list[str], use_conv: bool | None, graph_name: str
+) -> None:
+    (tmp_path / "model.onnx").touch()
+    session = Mock()
+    monkeypatch.setattr(rt, "InferenceSession", session)
+    preprocessor = Mock()
+    monkeypatch.setattr("onnx_asr.manager.OnnxPreprocessor", preprocessor)
+
+    load_vad(
+        "firered-vad",
+        path=tmp_path,
+        providers=providers,
+        preprocessor_config={"max_concurrent_workers": 2, "use_conv_preprocessors": use_conv},
+    )
+
+    assert session.call_args.kwargs["providers"] == providers
+    assert preprocessor.call_args.args[0] == graph_name
+    assert preprocessor.call_args.args[1]["providers"] == providers
+
+
 def test_loaders_forward_tensorrt_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     asr_path = tmp_path / "v2_ctc.onnx"
     vad_path = tmp_path / "model.onnx"
@@ -92,6 +122,80 @@ def test_loaders_forward_tensorrt_profile(monkeypatch: pytest.MonkeyPatch, tmp_p
         asr_path: "features:8x64x3000,feature_lengths:8",
         vad_path: "features:1x1000x80,lengths:1",
     }
+
+
+@pytest.mark.parametrize(
+    ("name", "filename", "config", "min_samples", "full_samples", "encoder_input"),
+    [
+        ("firered-vad", "model.onnx", "{}", 400, 160240, "features:4x1000x80,lengths:4"),
+        (
+            "firered-vad",
+            "model.onnx",
+            '{"window_duration_ms": 30000}',
+            400,
+            480240,
+            "features:4x3000x80,lengths:4",
+        ),
+        (
+            "nemo-marblenet-vad",
+            "model.onnx",
+            '{"window_duration_ms": 19980}',
+            160,
+            319680,
+            "features:4x80x2000,lengths:4",
+        ),
+        ("gigaam-vad", "vad.onnx", "{}", 160160, 160160, "features:4x64x1000,lengths:4"),
+        ("ten-vad", "model.onnx", "{}", 1024, 1024, None),
+    ],
+)
+@pytest.mark.parametrize(
+    ("provider", "prefix"),
+    [("TensorrtExecutionProvider", "trt"), ("NvTensorRTRTXExecutionProvider", "nv")],
+)
+def test_vad_tensorrt_profiles_match_window(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    name: str,
+    filename: str,
+    config: str,
+    min_samples: int,
+    full_samples: int,
+    encoder_input: str | None,
+    provider: str,
+    prefix: str,
+) -> None:
+    (tmp_path / filename).touch()
+    (tmp_path / "config.json").write_text(config)
+    session = Mock()
+    monkeypatch.setattr(rt, "InferenceSession", session)
+
+    providers = [provider, "CPUExecutionProvider"]
+    load_vad(name, path=tmp_path, providers=providers, preprocessor_config={"providers": providers})
+
+    encoder, frontend = session.call_args_list
+    if encoder_input is not None:
+        assert encoder.kwargs["provider_options"][0][f"{prefix}_profile_max_shapes"] == encoder_input
+    else:
+        assert encoder.kwargs["providers"] == ["CPUExecutionProvider"]
+    options = frontend.kwargs["provider_options"][0]
+    assert options[f"{prefix}_profile_min_shapes"] == f"waveforms:1x{min_samples},waveforms_lens:1"
+    assert options[f"{prefix}_profile_opt_shapes"] == f"waveforms:1x{full_samples},waveforms_lens:1"
+    assert options[f"{prefix}_profile_max_shapes"] == f"waveforms:4x{full_samples},waveforms_lens:4"
+
+
+@pytest.mark.parametrize(
+    ("name", "duration", "error"),
+    [
+        ("firered-vad", 3400, "must exceed"),
+        ("firered-vad", 3401, "integer multiple"),
+        ("nemo-marblenet-vad", 20000, "MarbleNet export limit"),
+    ],
+)
+def test_reject_invalid_vad_window(tmp_path: Path, name: str, duration: int, error: str) -> None:
+    (tmp_path / "model.onnx").touch()
+    (tmp_path / "config.json").write_text(f'{{"window_duration_ms": {duration}}}')
+    with pytest.raises(ValueError, match=error):
+        load_vad(name, path=tmp_path)
 
 
 def test_with_tensorrt_rtx_profile() -> None:

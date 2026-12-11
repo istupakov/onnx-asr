@@ -3,9 +3,8 @@ import numpy.typing as npt
 import pytest
 import torch
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.preprocessors.numpy_preprocessor import TenPreprocessorNumpy
-from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
+from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor, Preprocessor
 from onnx_asr.utils import pad_list
 from preprocessors import ten
 

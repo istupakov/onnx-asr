@@ -1,14 +1,14 @@
 """TEN VAD with zero pitch and call-local streaming state."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import Preprocessor
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
+from onnx_asr.preprocessors.preprocessor import PreprocessorFactory
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 
@@ -16,15 +16,19 @@ from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 class TenVad(Vad):
     """Recurrent TEN VAD using 16ms frames without pitch estimation."""
 
+    _step_samples: ClassVar[int] = 256
+    _history_samples: ClassVar[int] = 768
+    _window_size: ClassVar[int] = _history_samples + _step_samples
+
     def __init__(
         self,
         model_files: dict[str, Path],
-        preprocessor_factory: Callable[[str], Preprocessor],
+        preprocessor_factory: PreprocessorFactory,
         onnx_options: OnnxSessionOptions,
     ):
         """Load a model with embedded normalization and feature context."""
         self._model = create_onnx_session(model_files["model"], onnx_options)
-        self._preprocessor = preprocessor_factory("ten")
+        self._preprocessor = preprocessor_factory("ten", waveform_samples=(self._window_size, self._window_size))
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
@@ -38,9 +42,9 @@ class TenVad(Vad):
         context: npt.NDArray[np.float32] = np.zeros((batch, 2, 41), dtype=np.float32)
         states: list[npt.NDArray[np.float32]] = [np.zeros((batch, 64), dtype=np.float32) for _ in range(4)]
         # Retain a hop-aligned history including the sample needed by preemphasis.
-        history = np.zeros((batch, 768), dtype=np.float32)
-        lengths = np.full(batch, 1024, dtype=np.int64)
-        for start, frame in stream.windows(256, 256):
+        history = np.zeros((batch, self._history_samples), dtype=np.float32)
+        lengths = np.full(batch, self._window_size, dtype=np.int64)
+        for start, frame in stream.windows(self._step_samples, self._step_samples):
             waveforms = np.concatenate((history, frame), axis=1)
             features, _ = self._preprocessor(waveforms, lengths)
             output, *next_states, next_context = self._model.run(
@@ -55,5 +59,5 @@ class TenVad(Vad):
             for state in next_states:
                 assert is_float32_array(state)
                 states.append(state)
-            history = waveforms[:, -768:]
-            yield ProbabilityChunk(start, 256, output.reshape(batch, 1))
+            history = waveforms[:, -self._history_samples :]
+            yield ProbabilityChunk(start, self._step_samples, output.reshape(batch, 1))

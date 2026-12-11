@@ -140,6 +140,10 @@ to use the standard ONNX graph.
 [`max_concurrent_workers`][onnx_asr.manager.PreprocessorRuntimeConfig.max_concurrent_workers]
 defaults to `1` (no parallel preprocessing); use a larger count or `None` for automatic selection.
 
+When TensorRT is the first provider, FireRed uses the standard STFT preprocessor
+instead of the Conv variant to reduce numerical error. An explicit preprocessor
+provider or graph selection overrides this default.
+
 The old `cpu_preprocessing` argument is deprecated and ignored. Use
 `preprocessor_config` and `resampler_config` instead.
 
@@ -222,8 +226,14 @@ take precedence over generated ones.
 
 Missing values come from the mutable, process-wide
 [`TensorRtOptions`][onnx_asr.onnx.TensorRtOptions] defaults. The default maximum
-audio duration is 30 seconds per item. The profile sets the input shape limits.
+audio duration is 30 seconds per item unless the session has its own input limits.
 Choose the actual batch size in the recognition or segmentation call.
+
+FireRed and MarbleNet derive their TensorRT input limits from the
+[VAD window](usage.md#run-vad-separately). Changing the window does not require
+a profile override, and batch limits can still be set separately. If you set
+`max.waveform_len_ms` manually, it must cover the full input, including the
+extra 15 ms needed by FireRed's preprocessor.
 
 ### Execution precision
 

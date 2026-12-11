@@ -10,8 +10,9 @@ import numpy as np
 import numpy.typing as npt
 from onnxruntime import OrtValue
 
-from onnx_asr.asr import BaseAsr, Preprocessor, TimestampedResult
+from onnx_asr.asr import BaseAsr, TimestampedResult
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
+from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array
 
 
