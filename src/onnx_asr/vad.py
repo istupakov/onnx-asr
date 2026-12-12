@@ -209,9 +209,10 @@ class _Segmenter:
         if self.best_pause is None:
             end = sample
             next_start = None if self.silence_start is not None or probability < self.neg_threshold else sample
+            self.silence_start = None
         else:
+            # An ongoing silence belongs to the segment after this earlier pause.
             end, next_start = self.best_pause
-        self.silence_start = None
         result = self._accept(self.start, end)
         self.start = next_start
         self.best_pause = None

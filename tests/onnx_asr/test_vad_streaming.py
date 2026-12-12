@@ -313,3 +313,19 @@ def test_pyannote_hamming_overlap_preserves_completed_rows_and_excludes_extended
     np.testing.assert_allclose(actual[0, 589:591], 0.8, atol=1e-7)
     # The second row ends at the first window: future windows cannot change it.
     np.testing.assert_allclose(actual[1, :591], 0.2, atol=1e-7)
+
+
+def test_pause_split_preserves_silence_already_in_progress() -> None:
+    # The one-second limit is reached 150 ms into the final silence.
+    chunk = _chunk([0.9] * 30 + [0.0] * 15 + [0.9] * 40 + [0.0] * 60)
+    assert list(
+        _segment_stream(
+            _ProbabilityVad(),
+            AudioStream([chunk], batch_size=1),
+            16_000,
+            min_speech_duration_ms=0,
+            min_silence_duration_ms=500,
+            max_speech_duration_s=1,
+            speech_pad_ms=0,
+        )
+    ) == [DetectedSpan(0, 0, 4800), DetectedSpan(0, 7200, 13600)]
