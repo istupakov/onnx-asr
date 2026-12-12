@@ -159,3 +159,18 @@ def test_read_wav_truncated_raises_audio_loading_error(tmp_path: Path) -> None:
 
     with pytest.raises(AudioLoadingError):
         read_wav(str(file))
+
+
+@pytest.mark.parametrize("shape", [(4,), (4, 1)])
+def test_read_wav_files_missing_mono_channel(shape: tuple[int, ...]) -> None:
+    waveform = np.ones(shape, dtype=np.float32)
+    with pytest.raises(IndexError):
+        next(read_wav_files(waveform, channel=1))
+
+
+@pytest.mark.parametrize("channel", [0, "mean"])
+def test_read_wav_files_select_mono_channel(channel: int | Literal["mean"]) -> None:
+    waveform = np.arange(4, dtype=np.float32)
+    audio, lengths, _ = next(read_wav_files(waveform, channel=channel))
+    np.testing.assert_array_equal(audio, waveform[None, :])
+    np.testing.assert_array_equal(lengths, [4])
