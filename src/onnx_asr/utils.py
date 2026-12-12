@@ -197,6 +197,9 @@ def _read_waveform(
             waveform = np.atleast_1d(waveform.squeeze())
     else:
         raise WrongDataTypeError
+    if waveform.ndim == 1 and isinstance(channel, int):
+        # Validate channel indices just as for a single-channel WAV file.
+        waveform = waveform[:, None]
     if waveform.ndim != 1:
         waveform = _select_channel(waveform, channel)
     if not is_supported_sample_rate(rate):
