@@ -241,6 +241,6 @@ def pad_list(arrays: list[npt.NDArray[np.float32]]) -> tuple[npt.NDArray[np.floa
 
 def log_softmax(logits: npt.NDArray[np.float32], axis: int | None = None) -> npt.NDArray[np.float32]:
     """Calculate logarithm of softmax."""
-    tmp = logits - np.max(logits, axis=axis)
-    tmp -= np.log(np.sum(np.exp(tmp), axis=axis))
+    tmp = logits - np.max(logits, axis=axis, keepdims=True)
+    tmp -= np.log(np.sum(np.exp(tmp), axis=axis, keepdims=True))
     return cast(npt.NDArray[np.float32], tmp)
