@@ -87,14 +87,19 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
     ) -> npt.NDArray[np.float32]:
         pad_left = self._win_length // 2 - self._hop_length // 2
         pad_right = self._win_length // 2
-        res = np.pad(waveforms, ((0, 0), (pad_left, pad_right)), mode="symmetric")
-        if waveforms.shape[0] == 1:
-            return res
+        if waveforms.shape[0] == 1 and waveforms_lens[0] == waveforms.shape[1] and waveforms_lens[0] > 0:
+            return np.pad(waveforms, ((0, 0), (pad_left, pad_right)), mode="symmetric")
 
-        for i in range(waveforms.shape[0]):
-            tail = res[i, pad_left + waveforms_lens[i] :]
-            tail[:pad_right] = waveforms[i, waveforms_lens[i] - pad_right : waveforms_lens[i]][::-1]
-            tail[pad_right:] = 0
+        res = np.zeros(
+            (waveforms.shape[0], waveforms.shape[1] + pad_left + pad_right),
+            dtype=waveforms.dtype,
+        )
+        for i, length in enumerate(waveforms_lens):
+            end = int(length)
+            if end > 0:
+                res[i, : pad_left + end + pad_right] = np.pad(
+                    waveforms[i, :end], (pad_left, pad_right), mode="symmetric"
+                )
         return res
 
     def __call__(
