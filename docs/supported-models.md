@@ -74,9 +74,13 @@ Licenses: [MIT](https://github.com/openai/whisper/blob/main/LICENSE) / [Apache-2
 | [`onnx-community/whisper-base`](https://huggingface.co/onnx-community/whisper-base) | [Whisper Base](https://huggingface.co/openai/whisper-base) | 99 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `quantized`, `uint8` |
 | [`onnx-community/whisper-small`](https://huggingface.co/onnx-community/whisper-small) | [Whisper Small](https://huggingface.co/openai/whisper-small) | 99 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `quantized`, `uint8` |
 | [`onnx-community/whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) | [Whisper Large v3 Turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | 100 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
+| [`onnx-community/whisper-large-v3-turbo_timestamped`](https://huggingface.co/onnx-community/whisper-large-v3-turbo_timestamped) | [Whisper Large v3 Turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | 100 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
 | [`onnx-community/whisper-podlodka-turbo-ONNX`](https://huggingface.co/onnx-community/whisper-podlodka-turbo-ONNX) | [Whisper Podlodka Turbo](https://huggingface.co/bond005/whisper-podlodka-turbo) | Russian, English (fine-tuning focus) | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
 | [`onnx-community/lite-whisper-large-v3-turbo-ONNX`](https://huggingface.co/onnx-community/lite-whisper-large-v3-turbo-ONNX) | [Lite Whisper Turbo](https://huggingface.co/efficient-speech/lite-whisper-large-v3-turbo) | 100 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
 | [`onnx-community/CrisperWhisper2.0_turbo-ONNX`](https://huggingface.co/onnx-community/CrisperWhisper2.0_turbo-ONNX) | [CrisperWhisper 2.0 Turbo](https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo) | Multilingual | **FP32** (default), `bnb4`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
+
+For [token timestamps](usage.md#timestamps-and-log-probabilities), use a Whisper export with cross-attention outputs,
+such as `onnx-community/whisper-large-v3-turbo_timestamped`.
 
 CrisperWhisper ONNX exports use the `whisper` model type. CrisperWhisper 2.0 runs in verbatim mode.
 Its weights use the [Nyra Health Non-Commercial Research License](https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/blob/main/LICENSE.md).

@@ -200,6 +200,11 @@ model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3").with_timestamps()
 print(model.recognize("test1.wav"))
 ```
 
+For Whisper token start times, use an export with cross-attention outputs and
+`alignment_heads` in `generation_config.json`, such as `onnx-community/whisper-base_timestamped`.
+Whisper returns `None` for `end_timestamps`. A token can be an empty string
+when a UTF-8 character spans multiple tokens.
+
 ### Maximum audio duration
 
 [`model.max_audio_duration_s`][onnx_asr.adapters.AsrAdapter.max_audio_duration_s]

@@ -1,35 +1,37 @@
 """Whisper model implementations."""
 
+import codecs
 import json
 import re
-import typing
 from abc import abstractmethod
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import numpy.typing as npt
 from onnxruntime import OrtValue
 
 from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.models.whisper_alignment import align_tokens
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array
+from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, log_softmax
 
 
-@typing.no_type_check
-def _bytes_to_unicode() -> dict[int, str]:
-    """Magic func copied from transformers.models.gpt2.tokenization_gpt2.bytes_to_unicode."""
-    bs = list(range(ord("!"), ord("~") + 1)) + list(range(ord("¡"), ord("¬") + 1)) + list(range(ord("®"), ord("ÿ") + 1))
-    cs = bs[:]
-    n = 0
-    for b in range(2**8):
-        if b not in bs:
-            bs.append(b)
-            cs.append(2**8 + n)
-            n += 1
-    cs = [chr(n) for n in cs]
-    return dict(zip(bs, cs))  # noqa: B905
+def _create_byte_decoder() -> dict[str, int]:
+    """Map GPT-2 byte-level BPE characters back to bytes."""
+    codes = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    decoder = {chr(i): i for i in codes}
+    missing = (i for i in range(256) if chr(i) not in decoder)
+    decoder.update((chr(i), b) for i, b in enumerate(missing, 256))
+    return decoder
+
+
+class _DecodedBatch(NamedTuple):
+    tokens: npt.NDArray[np.int64]
+    logprobs: npt.NDArray[np.float32] | None = None
+    attention: list[npt.NDArray[np.float32]] | None = None
 
 
 class _Whisper(BaseAsr):
@@ -51,10 +53,14 @@ class _Whisper(BaseAsr):
             token[2:-2]: id for token, id in self._tokens.items() if re.fullmatch(r"<\|[a-z]{2,3}\|>", token)
         }
         self._language_token_ids = np.array(sorted(self._language_tokens.values()), dtype=np.int64)
-        self._vocab = {id: token for token, id in self._tokens.items()}
+        byte_decoder = _create_byte_decoder()
+        self._vocab = {
+            id: bytes(byte_decoder[c] for c in token)
+            for token, id in self._tokens.items()
+            if not token.startswith("<|")
+        }
         self._bos_token_id = self._tokens["<|startoftranscript|>"]
         self._eos_token_id = self._tokens["<|endoftext|>"]
-        self._byte_decoder = {v: k for k, v in _bytes_to_unicode().items()}
         self._transcribe_input = np.array(
             [
                 [
@@ -78,8 +84,13 @@ class _Whisper(BaseAsr):
 
     @abstractmethod
     def _decoding(
-        self, input_features: OrtValue, tokens: npt.NDArray[np.int64], max_length: int = 448
-    ) -> npt.NDArray[np.int64]: ...
+        self,
+        input_features: OrtValue,
+        tokens: npt.NDArray[np.int64],
+        max_length: int = 448,
+        /,
+        **kwargs: object | None,
+    ) -> _DecodedBatch: ...
 
     @property
     def _max_audio_samples(self) -> int:
@@ -91,11 +102,24 @@ class _Whisper(BaseAsr):
     @abstractmethod
     def _detect_language(self, input_features: OrtValue, tokens: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]: ...
 
-    def _decode_tokens(self, tokens: npt.NDArray[np.int64]) -> TimestampedResult:
-        text = "".join(token for id in tokens if (token := self._vocab[id]) and not token.startswith("<|"))
-        return TimestampedResult(
-            bytearray([self._byte_decoder[c] for c in text]).decode("utf-8", errors="replace").removeprefix(" ")
-        )
+    def _decode_batch(self, batch: _DecodedBatch, waveforms_len: npt.NDArray[np.int64]) -> Iterator[TimestampedResult]:
+        for index, (ids, samples) in enumerate(zip(batch.tokens, waveforms_len, strict=True)):
+            eos = np.flatnonzero(ids == self._eos_token_id)
+            if eos.size:
+                ids = ids[: eos[0]]
+            positions = [i for i, token in enumerate(ids) if token in self._vocab]
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            tokens = [decoder.decode(self._vocab[ids[i]], final=i == positions[-1]) for i in positions]
+            logprobs = batch.logprobs[index, positions].tolist() if batch.logprobs is not None else None
+            timestamps = None
+            if batch.attention is not None:
+                steps = [step[index] for step in batch.attention[: len(ids)]]
+                starts = align_tokens(steps, int(samples), self.config.get("median_filter_width", 7))
+                # At the generation limit the last token has not been fed back to the decoder.
+                if len(starts) < len(ids):
+                    starts.append(starts[-1] if starts else 0.0)
+                timestamps = [starts[i] for i in positions]
+            yield TimestampedResult("".join(tokens).removeprefix(" "), timestamps, tokens, logprobs)
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
@@ -114,7 +138,8 @@ class _Whisper(BaseAsr):
             input_tokens_detect_lang = np.repeat(self._detect_lang_input, len(waveforms), axis=0)
             input_tokens[:, 1] = self._detect_language(input_encoding, input_tokens_detect_lang)
 
-        return map(self._decode_tokens, self._decoding(input_encoding, input_tokens))
+        batch = self._decoding(input_encoding, input_tokens, **kwargs)
+        return self._decode_batch(batch, waveforms_len)
 
 
 class WhisperOrt(_Whisper):
@@ -149,16 +174,18 @@ class WhisperOrt(_Whisper):
 
     def _detect_language(self, input_features: OrtValue, tokens: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
         prefix_mask = None if self._begin_suppress_mask is None else np.ones_like(self._begin_suppress_mask)
-        return self._decoding(input_features, tokens, 3, self._language_mask, prefix_mask)[:, 1]
+        return self._decoding(
+            input_features, tokens, 3, vocab_mask=self._language_mask, prefix_vocab_mask=prefix_mask
+        ).tokens[:, 0]
 
     def _decoding(
         self,
         input_features: OrtValue,
         tokens: npt.NDArray[np.int64],
         max_length: int = 448,
-        vocab_mask: npt.NDArray[np.int32] | None = None,
-        prefix_vocab_mask: npt.NDArray[np.int32] | None = None,
-    ) -> npt.NDArray[np.int64]:
+        /,
+        **kwargs: object | None,
+    ) -> _DecodedBatch:
         inputs = {
             "input_features": input_features,
             "max_length": [max_length],
@@ -169,15 +196,15 @@ class WhisperOrt(_Whisper):
             "repetition_penalty": [1.0],
             "decoder_input_ids": tokens.astype(np.int32),
         }
-        vocab_mask = self._vocab_mask if vocab_mask is None else vocab_mask
+        vocab_mask = kwargs.get("vocab_mask", self._vocab_mask)
         if vocab_mask is not None:
             inputs["vocab_mask"] = vocab_mask
-        prefix_vocab_mask = self._begin_suppress_mask if prefix_vocab_mask is None else prefix_vocab_mask
-        if prefix_vocab_mask is not None:
+        prefix_vocab_mask = kwargs.get("prefix_vocab_mask", self._begin_suppress_mask)
+        if isinstance(prefix_vocab_mask, np.ndarray):
             inputs["prefix_vocab_mask"] = np.repeat(prefix_vocab_mask[None], len(tokens), axis=0)
         (sequences,) = self._model.run(["sequences"], inputs)
         assert is_int32_array(sequences)
-        return sequences[:, 0, :].astype(np.int64)
+        return _DecodedBatch(sequences[:, 0, tokens.shape[1] :].astype(np.int64))
 
 
 class WhisperHf(_Whisper):
@@ -204,11 +231,25 @@ class WhisperHf(_Whisper):
             with generation_file.open("rt", encoding="utf-8") as f:
                 generation_config = json.load(f)
         self._suppress_tokens = np.asarray(generation_config.get("suppress_tokens") or [], dtype=np.int64)
+        self._alignment_heads = self._get_alignment_heads(generation_config.get("alignment_heads"))
         # CrisperWhisper allows end-of-text on the first step to return empty text for silence.
         self._begin_suppress_tokens = np.asarray(
             (generation_config.get("begin_suppress_tokens") or []) if self._verbatim_prefix is None else [],
             dtype=np.int64,
         )
+
+    def _get_alignment_heads(self, heads: list[list[int]] | None) -> dict[str, list[int]]:
+        if not heads:
+            return {}
+        outputs = {output.name: output.shape for output in self._decoder.get_outputs()}
+        selected: dict[str, list[int]] = {}
+        for layer, head in heads:
+            name = f"cross_attentions.{layer}"
+            shape = outputs.get(name)
+            if not shape or len(shape) != 4 or not isinstance(shape[1], int) or not 0 <= head < shape[1]:
+                return {}
+            selected.setdefault(name, []).append(head)
+        return selected
 
     @property
     def _preprocessor_name(self) -> str:
@@ -235,6 +276,7 @@ class WhisperHf(_Whisper):
         tokens: npt.NDArray[np.int64],
         prev_state: dict[str, OrtValue],
         encoder_out: OrtValue,
+        attention: list[npt.NDArray[np.float32]] | None = None,
     ) -> tuple[npt.NDArray[np.float32], dict[str, OrtValue]]:
         use_cache = any(x.shape()[0] for x in prev_state.values())
 
@@ -248,8 +290,19 @@ class WhisperHf(_Whisper):
                 binding.bind_ortvalue_input(key, value)
                 binding.bind_output(key.replace("past_key_values.", "present."), self._device_type, self._device_id)
 
+        if attention is not None:
+            for name in self._alignment_heads:
+                binding.bind_output(name)
         self._decoder.run_with_iobinding(binding)
         outputs = binding.get_outputs()
+        if attention is not None:
+            split = 1 + len(prev_state)
+            outputs, weights = outputs[:split], outputs[split:]
+            selected = [
+                value.numpy()[:, heads, -1, :]
+                for value, heads in zip(weights, self._alignment_heads.values(), strict=True)
+            ]
+            attention.append(np.concatenate(selected, axis=1))
         logits = outputs[0].numpy()
         assert is_float32_array(logits)
         return logits, {
@@ -263,23 +316,36 @@ class WhisperHf(_Whisper):
         return self._language_token_ids[language_scores.argmax(axis=-1)]
 
     def _decoding(
-        self, input_features: OrtValue, tokens: npt.NDArray[np.int64], max_length: int = 448
-    ) -> npt.NDArray[np.int64]:
+        self,
+        input_features: OrtValue,
+        tokens: npt.NDArray[np.int64],
+        max_length: int = 448,
+        /,
+        **kwargs: object | None,
+    ) -> _DecodedBatch:
         if self._verbatim_prefix is not None:
             verbatim_prefix = np.repeat(self._verbatim_prefix[None], len(tokens), axis=0)
             tokens = np.hstack((verbatim_prefix, tokens))
         state = self._create_state()
         prefix_length = tokens.shape[-1]
-        for length in range(prefix_length, max_length):
-            logits, state = self._decode(tokens, state, input_features)
+        max_tokens = max_length - prefix_length
+        batch_indices = np.arange(len(tokens))
+        attention: list[npt.NDArray[np.float32]] | None = (
+            [] if kwargs.get("need_timestamps") and self._alignment_heads else None
+        )
+        logprobs = np.empty((len(tokens), max_tokens), dtype=np.float32) if kwargs.get("need_logprobs") else None
+        for step in range(max_tokens):
+            logits, state = self._decode(tokens, state, input_features, attention if step else None)
             scores = logits[:, -1]
             scores[:, self._suppress_tokens] = -np.inf
-            if length == prefix_length:
+            if step == 0:
                 scores[:, self._begin_suppress_tokens] = -np.inf
             next_tokens = scores.argmax(axis=-1)
+            if logprobs is not None:
+                logprobs[:, step] = log_softmax(scores, axis=-1)[batch_indices, next_tokens]
             next_tokens[tokens[:, -1] == self._eos_token_id] = self._eos_token_id
             tokens = np.hstack((tokens, next_tokens[:, None]))
             if (tokens[:, -1] == self._eos_token_id).all():
                 break
 
-        return tokens[:, prefix_length:] if self._verbatim_prefix is not None else tokens
+        return _DecodedBatch(tokens[:, prefix_length:], logprobs, attention)

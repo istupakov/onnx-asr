@@ -405,7 +405,7 @@ class TimestampedResultsAsrAdapter(AsrAdapter[TimestampedResult, TimestampedSegm
         /,
         **kwargs: Unpack[RecognizeOptions],
     ) -> Iterator[TimestampedResult]:
-        return self.asr.recognize_batch(waveforms, waveforms_len, need_logprobs=True, **kwargs)
+        return self.asr.recognize_batch(waveforms, waveforms_len, need_logprobs=True, need_timestamps=True, **kwargs)
 
 
 @dataclass(frozen=True, eq=False)
