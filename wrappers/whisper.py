@@ -1,11 +1,12 @@
 """Wrapper for Whisper models."""
 
 from collections.abc import Iterator
-from typing import Any, Literal
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-import whisper
+import torch
+from transformers import AutoProcessor, WhisperForConditionalGeneration
 
 from onnx_asr.asr import TimestampedResult
 
@@ -16,7 +17,8 @@ class WhisperASR:
     def __init__(self, name: str, device: str = "cpu"):
         """Create wrapper."""
         self.device = device
-        self.model: Any = whisper.load_model(name, device)
+        self.processor = AutoProcessor.from_pretrained(name)
+        self.model = WhisperForConditionalGeneration.from_pretrained(name, dtype=torch.float32).to(device).eval()
 
     @staticmethod
     def _get_sample_rate() -> Literal[8_000, 16_000]:
@@ -26,7 +28,18 @@ class WhisperASR:
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
         """Recognize waveforms batch."""
-        language = kwargs.get("language")
-        for waveform, waveform_len in zip(waveforms, waveforms_len, strict=True):
-            result = self.model.transcribe(waveform[:waveform_len], language=language)
-            yield TimestampedResult(result["text"])
+        audio = [waveform[:length] for waveform, length in zip(waveforms, waveforms_len, strict=True)]
+        inputs = self.processor(audio, sampling_rate=16_000, return_tensors="pt", return_attention_mask=True)
+        with torch.inference_mode():
+            tokens = self.model.generate(
+                **inputs.to(self.device),
+                task="transcribe",
+                language=kwargs.get("language"),
+                num_beams=1,
+                do_sample=False,
+                return_timestamps=False,
+                max_length=448,
+            )
+        texts = self.processor.batch_decode(tokens, skip_special_tokens=True, clean_up_tokenization_spaces=False)
+        for text in texts:
+            yield TimestampedResult(text.strip())

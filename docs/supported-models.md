@@ -74,9 +74,15 @@ Licenses: [MIT](https://github.com/openai/whisper/blob/main/LICENSE) / [Apache-2
 | [`onnx-community/whisper-base`](https://huggingface.co/onnx-community/whisper-base) | [Whisper Base](https://huggingface.co/openai/whisper-base) | 99 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `quantized`, `uint8` |
 | [`onnx-community/whisper-small`](https://huggingface.co/onnx-community/whisper-small) | [Whisper Small](https://huggingface.co/openai/whisper-small) | 99 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `quantized`, `uint8` |
 | [`onnx-community/whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) | [Whisper Large v3 Turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | 100 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
+| [`onnx-community/whisper-podlodka-turbo-ONNX`](https://huggingface.co/onnx-community/whisper-podlodka-turbo-ONNX) | [Whisper Podlodka Turbo](https://huggingface.co/bond005/whisper-podlodka-turbo) | Russian, English (fine-tuning focus) | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
+| [`onnx-community/lite-whisper-large-v3-turbo-ONNX`](https://huggingface.co/onnx-community/lite-whisper-large-v3-turbo-ONNX) | [Lite Whisper Turbo](https://huggingface.co/efficient-speech/lite-whisper-large-v3-turbo) | 100 languages | **FP32** (default), `bnb4`, `fp16`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
+| [`onnx-community/CrisperWhisper2.0_turbo-ONNX`](https://huggingface.co/onnx-community/CrisperWhisper2.0_turbo-ONNX) | [CrisperWhisper 2.0 Turbo](https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo) | Multilingual | **FP32** (default), `bnb4`, `int8`, `q4`, `q4f16`, `quantized`, `uint8` |
+
+CrisperWhisper ONNX exports use the `whisper` model type. CrisperWhisper 2.0 runs in verbatim mode.
+Its weights use the [Nyra Health Non-Commercial Research License](https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/blob/main/LICENSE.md).
 
 See the [Whisper language list](https://github.com/openai/whisper/blob/main/whisper/tokenizer.py#L10).
-Of the models listed above, only Large v3 Turbo includes Cantonese (`yue`).
+The Large v3 Turbo tokenizer includes Cantonese (`yue`).
 
 Other [ONNX Community Whisper exports](https://huggingface.co/onnx-community/models?search=whisper)
 may provide different variants. The `fp16` variant does not work in some older exports.
@@ -105,9 +111,10 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-tdt` for NeMo Conformer/FastConformer/Parakeet with TDT decoder
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
 * `t-one-ctc` for T-Tech T-one with CTC decoder
-* `wav2vec2-ctc` for HuggingFace Wav2Vec2 with CTC decoder (see [conversion](conversion.md#huggingface-wav2vec2-ctc))
+* `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
 * `whisper-ort` for Whisper (exported with [onnxruntime](conversion.md#openai-whisper-with-onnxruntime-export))
 * `whisper` for Whisper (exported with [optimum](conversion.md#openai-whisper-with-optimum-export))
+* `lite-whisper` for Lite Whisper (alias of `whisper`)
 
 ## Supported VAD names
 
