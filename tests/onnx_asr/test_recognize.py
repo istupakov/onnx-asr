@@ -206,26 +206,28 @@ def test_gigaam_language_codes() -> None:
 
 
 @pytest.mark.parametrize("model_type", [WhisperOrt, WhisperHf])
+@pytest.mark.parametrize("language", ["xx", "transcribe", ""])
 def test_whisper_language_not_supported(
-    model_type: type[WhisperOrt] | type[WhisperHf], monkeypatch: pytest.MonkeyPatch
+    model_type: type[WhisperOrt] | type[WhisperHf], language: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asr = model_type.__new__(model_type)
-    asr._tokens = {"<|en|>": 1}
-    asr._transcribe_input = np.zeros((1, 4), dtype=np.int64)
-    monkeypatch.setattr(asr, "_encode", Mock())
+    asr._tokens = {"<|en|>": 1, "<|transcribe|>": 2}
+    asr._language_tokens = {"en": 1}
+    encode = Mock()
+    monkeypatch.setattr(asr, "_encode", encode)
 
-    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match="'xx'"):
-        asr.recognize_batch(np.zeros((1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), language="xx")
+    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match=f"'{language}'.*Supported codes: en"):
+        asr.recognize_batch(np.zeros((1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), language=language)
+    encode.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "options",
-    [{"language": "xx"}, {"language": "en", "target_language": "xx"}],
-)
-def test_canary_language_not_supported(options: dict[str, str]) -> None:
+@pytest.mark.parametrize("option", ["language", "target_language"])
+@pytest.mark.parametrize("code", ["xx", "pnc", "itn", "startofcontext", ""])
+def test_canary_language_not_supported(option: str, code: str) -> None:
     asr = NemoConformerAED.__new__(NemoConformerAED)
-    asr._tokens = {"<|en|>": 1}
-    asr._transcribe_input = np.zeros((1, 10), dtype=np.int64)
+    asr._tokens = {"<|en|>": 1, "<|pnc|>": 2, "<|itn|>": 3, "<|startofcontext|>": 4}
+    asr._encoder = Mock()
 
-    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match="'xx'"):
-        next(asr._decoding(np.zeros((1, 1, 1), dtype=np.float32), np.ones((1, 1), dtype=np.int64), **options))
+    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match=f"'{code}'"):
+        asr._encode(np.zeros((1, 1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), **{option: code})
+    asr._encoder.run.assert_not_called()

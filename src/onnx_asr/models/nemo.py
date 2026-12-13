@@ -165,6 +165,9 @@ class NemoConformerAED(_NemoConformer):
     def _encode(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        for code in (kwargs.get("language"), kwargs.get("target_language")):
+            if code is not None and (len(str(code)) != 2 or f"<|{code}|>" not in self._tokens):
+                raise LanguageNotSupportedError(str(code))
         encoder_embeddings, encoder_mask = self._encoder.run(
             ["encoder_embeddings", "encoder_mask"], {"audio_signal": features, "length": features_lens}
         )
@@ -202,19 +205,10 @@ class NemoConformerAED(_NemoConformer):
         batch_size = encoder_embeddings.shape[0]
         batch_tokens = np.repeat(self._transcribe_input, batch_size, axis=0)
 
-        language = kwargs.get("language")
-        if language:
-            code = str(language)
-            if (token := self._tokens.get(f"<|{code}|>")) is None:
-                raise LanguageNotSupportedError(code)
-            batch_tokens[:, 4] = token
-
-        target_language = kwargs.get("target_language") or language
-        if target_language:
-            code = str(target_language)
-            if (token := self._tokens.get(f"<|{code}|>")) is None:
-                raise LanguageNotSupportedError(code)
-            batch_tokens[:, 5] = token
+        if language := kwargs.get("language"):
+            batch_tokens[:, 4:6] = self._tokens[f"<|{language}|>"]
+        if target_language := kwargs.get("target_language"):
+            batch_tokens[:, 5] = self._tokens[f"<|{target_language}|>"]
 
         pnc = kwargs.get("pnc")
         if pnc is not None:

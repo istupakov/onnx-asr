@@ -160,6 +160,9 @@ class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
         self._language_vectors = {code: vectors[slot] for code, slot in self.config["language_slots"].items()}
         self._default_language = self.config.get("default_language", "auto")
 
+    def _get_supported_languages(self) -> tuple[str, ...] | None:
+        return tuple(sorted(self._language_vectors.keys() - {"auto"})) or None
+
     def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
         return super()._encoder_shapes(waveform_len_ms, **kwargs) + ",language_vector:{batch}x{size}".format(
             size=self.LANGUAGE_VECTOR_SIZE, **kwargs

@@ -98,6 +98,16 @@ class AsrAdapter(ABC, Generic[R, S]):
         self.asr = asr
         self.resampler = resampler
 
+    @property
+    def supported_languages(self) -> tuple[str, ...] | None:
+        """Sorted input speech language codes, or None if unknown."""
+        return self.asr.supported_languages
+
+    @property
+    def max_audio_duration_s(self) -> float | None:
+        """Maximum audio duration per ASR segment in seconds, or None if unknown."""
+        return self.asr.max_audio_duration_s
+
     @abstractmethod
     def _recognize_batch(
         self,
@@ -168,6 +178,7 @@ class AsrAdapter(ABC, Generic[R, S]):
             ValueError: The batch size is not positive.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
             EOFError: The WAV file ends before its header can be read.
@@ -270,6 +281,7 @@ class AsrAdapter(ABC, Generic[R, S]):
                         or an interval is out of bounds or contains no samples.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
             EOFError: The WAV file ends before its header can be read.
@@ -670,6 +682,16 @@ class _VadAsrAdapter(Generic[R, S]):
         self.vad = vad
         self._default_vad_options = kwargs
 
+    @property
+    def supported_languages(self) -> tuple[str, ...] | None:
+        """Sorted input speech language codes, or None if unknown."""
+        return self.asr.supported_languages
+
+    @property
+    def max_audio_duration_s(self) -> float | None:
+        """Maximum audio duration per ASR segment in seconds, or None if unknown."""
+        return self.asr.max_audio_duration_s
+
     @overload
     def recognize(
         self,
@@ -727,6 +749,7 @@ class _VadAsrAdapter(Generic[R, S]):
             ValueError: A batch size is not positive.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
             EOFError: The WAV file ends before its header can be read.

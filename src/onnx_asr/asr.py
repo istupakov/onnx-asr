@@ -4,6 +4,7 @@ import json
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Generic, Literal, Protocol, TypedDict, TypeVar
 
@@ -12,7 +13,7 @@ import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import log_softmax
+from onnx_asr.utils import AudioTooLongError, log_softmax, read_model_card
 
 S = TypeVar("S")
 
@@ -43,6 +44,7 @@ class AsrConfig(TypedDict, total=False):
     model_type: str
     features_size: int
     subsampling_factor: int
+    max_audio_samples: int
     max_tokens_per_step: int
     max_sequence_length: int
     language_slots: dict[str, int]
@@ -55,6 +57,16 @@ class Asr(Protocol):
     @staticmethod
     def _get_sample_rate() -> Literal[8_000, 16_000]:
         return 16_000
+
+    @property
+    def supported_languages(self) -> tuple[str, ...] | None:
+        """Sorted input speech language codes, or None if unknown."""
+        ...
+
+    @property
+    def max_audio_duration_s(self) -> float | None:
+        """Maximum audio duration per ASR segment in seconds, or None if unknown."""
+        ...
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
@@ -86,9 +98,41 @@ class BaseAsr(Asr):
         else:
             self.config = {}
 
+        self._readme = model_files.get("readme")
         self.runtime_config = onnx_options
         self.clamp_encoder_out_lens = False
         self._preprocessor = preprocessor_factory(self._preprocessor_name)
+
+    @cached_property
+    def supported_languages(self) -> tuple[str, ...] | None:
+        """Sorted input speech language codes, or None if unknown."""
+        return self._get_supported_languages()
+
+    def _get_supported_languages(self) -> tuple[str, ...] | None:
+        if self._readme is None:
+            return None
+        languages = read_model_card(self._readme).get("language")
+        if isinstance(languages, str):
+            languages = [languages]
+        if not isinstance(languages, list):
+            return None
+        codes = {code.strip().lower() for code in languages if isinstance(code, str)}
+        return tuple(sorted(filter(None, codes))) or None
+
+    @property
+    def _max_audio_samples(self) -> int | None:
+        return self.config.get("max_audio_samples")
+
+    @property
+    def max_audio_duration_s(self) -> float | None:
+        """Maximum audio duration per ASR segment in seconds, or None if unknown."""
+        samples = self._max_audio_samples
+        return samples / self._get_sample_rate() if samples is not None else None
+
+    def _check_audio_duration(self, waveforms_len: npt.NDArray[np.int64]) -> None:
+        limit = self._max_audio_samples
+        if limit is not None and (length := int(waveforms_len.max(initial=0))) > limit:
+            raise AudioTooLongError(length, limit, self._get_sample_rate())
 
     @staticmethod
     def _get_excluded_providers() -> Sequence[str | Provider]:
@@ -157,6 +201,7 @@ class _AsrWithDecoding(BaseAsr):
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
+        self._check_audio_duration(waveforms_len)
         encoder_out, encoder_out_lens = self._encode(*self._preprocessor(waveforms, waveforms_len), **kwargs)
         return map(self._decode_tokens, *zip(*self._decoding(encoder_out, encoder_out_lens, **kwargs), strict=False))
 

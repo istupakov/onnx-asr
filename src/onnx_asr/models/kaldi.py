@@ -1,6 +1,7 @@
 """Kaldi model implementations."""
 
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,15 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
     def _preprocessor_name(self) -> str:
         assert self.config.get("features_size", 80) == 80
         return "kaldi"
+
+    @cached_property
+    def _max_audio_samples(self) -> int | None:
+        if (limit := super()._max_audio_samples) is not None:
+            return limit
+
+        # Vosk Small RU 0.52 has a fixed positional table for up to 2008 input frames.
+        metadata = self._encoder.get_modelmeta().custom_metadata_map
+        return 321_359 if metadata.get("model_type") == "zipformer" else None
 
     @property
     def _subsampling_factor(self) -> int:

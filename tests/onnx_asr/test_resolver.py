@@ -431,7 +431,7 @@ def test_cached_model_with_optional_metadata(
     spec = ModelSpec(object, lambda _: {"model": "model.onnx", "generation": OptionalFile("generation_config.json")})
     expected = write_files(tmp_path / "export", {"model": "model.onnx"})
     if has_metadata:
-        expected.update(write_files(tmp_path, {"generation": "export/generation_config.json"}))
+        expected.update(write_files(tmp_path, {"readme": "README.md", "generation": "export/generation_config.json"}))
 
     download = Mock(return_value=str(tmp_path))
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
@@ -440,6 +440,7 @@ def test_cached_model_with_optional_metadata(
     download.assert_called_once()
     assert download.call_args.kwargs["local_files_only"]
     patterns = download.call_args.kwargs["allow_patterns"]
+    assert "README.md" not in patterns
     assert "export/generation_config.json" not in patterns
 
 
@@ -511,12 +512,22 @@ def test_whisper_generation_config_download(
     assert resolver.resolve_model() == {key: tmp_path / file for key, file in repo_files.items()}
 
 
+def test_local_readme_from_root(tmp_path: Path) -> None:
+    expected = write_files(tmp_path / "export", NEMO_FILES)
+    (tmp_path / "export" / "README.md").touch()
+    resolver = create_asr_resolver("nemo-parakeet-tdt-0.6b-v3", local_dir=tmp_path, subfolder="export", offline=True)
+    assert resolver.resolve_model(quantization="int8") == expected
+    expected.update(write_files(tmp_path, {"readme": "README.md"}))
+    assert resolver.resolve_model(quantization="int8") == expected
+
+
 @pytest.mark.parametrize(("cached", "offline"), [(False, False), (True, False), (True, True)])
 def test_remote_revision_and_subfolder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool, offline: bool
 ) -> None:
     model_subfolder = "onnx/release"
     expected = write_files(tmp_path / model_subfolder, NEMO_FILES)
+    expected.update(write_files(tmp_path, {"readme": "README.md"}))
     config_path = tmp_path / model_subfolder / "config.json"
     config_path.write_text('{"model_type": "nemo-conformer-tdt"}')
     calls: list[dict[str, Any]] = []
@@ -538,7 +549,7 @@ def test_remote_revision_and_subfolder(
     flags = [True] if cached else [True, False]
     assert [call["local_files_only"] for call in calls] == flags * 2
     assert calls[0]["allow_patterns"] == [f"{model_subfolder}/config.json"]
-    assert set(calls[-1]["allow_patterns"]) == {
+    expected_patterns = {
         f"{model_subfolder}/config.json",
         f"{model_subfolder}/config.yaml",
         f"{model_subfolder}/vocab.txt",
@@ -549,6 +560,9 @@ def test_remote_revision_and_subfolder(
         f"{model_subfolder}/encoder-model?int8.onnx?data",
         f"{model_subfolder}/decoder_joint-model?int8.onnx?data",
     }
+    if not cached:
+        expected_patterns.add("README.md")
+    assert set(calls[-1]["allow_patterns"]) == expected_patterns
 
 
 @pytest.mark.parametrize("directory", ["", "nested/deep"])
