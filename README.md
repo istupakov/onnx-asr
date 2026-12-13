@@ -76,13 +76,13 @@ The package supports the following modern ASR model architectures. See [supporte
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
 * Hugging Face Wav2Vec2 / XLS-R (with a CTC decoder)
-* OpenAI Whisper
+* OpenAI Whisper, including Lite Whisper and CrisperWhisper
 
 The package provides model-specific audio preprocessing and greedy decoding alongside ONNX inference.
 
 ## Supported VAD Models
 
-Supported VAD models include Silero (the default), GigaAM VAD, NeMo MarbleNet, FireRed VAD, TEN VAD, and pyannote Segmentation 3.0. See the [VAD model catalog](https://istupakov.github.io/onnx-asr/supported-models/#supported-vad-names) for model names and download links.
+Supported VAD models include Silero, GigaAM VAD, NeMo MarbleNet, FireRed VAD, TEN VAD, and pyannote Segmentation 3.0. See the [VAD model catalog](https://istupakov.github.io/onnx-asr/supported-models/#supported-vad-names) for model names and download links.
 
 ## Community Models
 
