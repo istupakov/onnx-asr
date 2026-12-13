@@ -252,3 +252,27 @@ model = onnx_asr.load_model(
     ],
 )
 ```
+
+## CoreML
+
+[CoreML](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html) is available in the standard macOS wheel. Pass provider options with a `(name, options)` pair:
+
+```py
+model = onnx_asr.load_model(
+    "whisper-base",
+    providers=[
+        (
+            "CoreMLExecutionProvider",
+            {
+                "ModelFormat": "MLProgram",
+                "MLComputeUnits": "ALL",
+                "RequireStaticInputShapes": "0",
+                "EnableOnSubgraphs": "0",
+            },
+        ),
+        "CPUExecutionProvider",
+    ],
+)
+```
+
+See the [CoreML ExecutionProvider configuration options](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html#configuration-options-new-api). Some models do not build an MLProgram plan; for those, set `ModelFormat` to `"NeuralNetwork"` instead.

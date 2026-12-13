@@ -147,6 +147,30 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["CoreMLExecutionProvider", "CPUExecutionProvider"])
     ```
 
+    Pass CoreML provider options with a `(name, options)` pair:
+
+    ```python
+    import onnx_asr
+
+    model = onnx_asr.load_model(
+        "whisper-base",
+        providers=[
+            (
+                "CoreMLExecutionProvider",
+                {
+                    "ModelFormat": "MLProgram",
+                    "MLComputeUnits": "ALL",
+                    "RequireStaticInputShapes": "0",
+                    "EnableOnSubgraphs": "0",
+                },
+            ),
+            "CPUExecutionProvider",
+        ],
+    )
+    ```
+
+    See the [CoreML ExecutionProvider configuration options](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html#configuration-options-new-api). Some models do not build an MLProgram plan; for those, set `ModelFormat` to `"NeuralNetwork"` instead.
+
     **MLX.** The [MLX plugin](https://pypi.org/project/onnxruntime-ep-mlx/) requires Apple Silicon, macOS 14+, and ONNX Runtime 1.31 or later.
 
     ```sh

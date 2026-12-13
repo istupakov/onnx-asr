@@ -99,7 +99,7 @@ The Hugging Face community publishes additional onnx-asr-compatible language fin
 | GigaAM v2/v3/v4 CTC   | 55      | 1.6     | 84      | 1370        |
 | GigaAM v2/v3/v4 RNN-T | 38      | 1.5     | 40      | 122–166     |
 
-See the [Benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/) page for detailed performance benchmarks.
+See the [Benchmarks](https://istupakov.github.io/onnx-asr/benchmarks/) page for detailed performance benchmarks, including macOS (Apple Silicon) CoreML results.
 
 ## Troubleshooting and FAQ
 

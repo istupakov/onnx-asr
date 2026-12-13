@@ -6,6 +6,7 @@
 2. Arm tests were run on an Orange Pi Zero 3 with a Cortex-A53 processor.
 3. RTX tests were run on a PC with NVIDIA GeForce RTX 5070 Ti GPU.
 4. T4 tests were run in Google Colab on NVIDIA T4 GPU.
+5. macOS tests were run on an Apple M5 and an Apple M3 Pro.
 
 ## Metrics
 
@@ -18,6 +19,25 @@ $$\text{RTFx} = \frac{\text{Audio Duration}}{\text{Processing Time}}$$
 - **RTFx < 1**: Processing slower than real-time
 
 For example, an RTFx of 10 means the model can process 10 seconds of audio in 1 second.
+
+## macOS (Apple Silicon) benchmarks
+
+Results contributed in [issue #99](https://github.com/istupakov/onnx-asr/issues/99).
+
+| Model                       | Device       | RTFx (CPU)                          | RTFx (CoreML) |
+| --------------------------- | ------------ | ----------------------------------- | ------------- |
+| Nemo Parakeet TDT 0.6B V3   | Apple M5     | 45.0 (40.0 with 2 intra-op threads) | N/A           |
+| Nemo Canary 1B V2           | Apple M5     | 12.0                                | N/A           |
+| onnx-community/whisper-tiny | Apple M3 Pro | 37.65                               | 18.47         |
+
+Notes:
+
+- The CoreML execution provider does not support NeMo Parakeet/Canary nodes and shapes, so those models were measured on Apple Silicon CPU.
+- For `onnx-community/whisper-tiny`, the `MLProgram` format from the [CoreML configuration options](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html#configuration-options-new-api) failed with `Failed to create MLModel, error: Error in building plan.` Use `ModelFormat: "NeuralNetwork"` instead.
+- The Whisper result is a subset: the first 100 LibriSpeech clean-test clips (670.565 seconds), batch size 1, explicit English, NumPy preprocessing, 4 intra-op threads, 1 inter-op thread, and 5 warm-up clips. The median of 3 passes was used. Timing includes feature extraction and recognition and excludes audio I/O, initialization, and profiling.
+- Predictions matched between CPU and NeuralNetwork (WER 7.11%).
+
+See [Hardware Acceleration](installation.md#hardware-acceleration) for CoreML provider options.
 
 ## Russian ASR models
 Notebook with benchmark code - [benchmark-ru](https://github.com/istupakov/onnx-asr/blob/main/examples/benchmark-ru.ipynb)
