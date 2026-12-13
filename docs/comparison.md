@@ -4,7 +4,8 @@ Packages with original implementations:
 
 * `gigaam` for GigaAM models ([GitHub](https://github.com/salute-developers/GigaAM))
 * `nemo-toolkit` for NeMo models ([GitHub](https://github.com/nvidia/nemo))
-* `openai-whisper` for Whisper models ([GitHub](https://github.com/openai/whisper))
+* `transformers` for Whisper models ([GitHub](https://github.com/huggingface/transformers))
+* `crisperwhisper` with the Transformers backend for CrisperWhisper ([GitHub](https://github.com/nyrahealth/CrisperWhisper))
 * `sherpa-onnx` for Vosk models ([GitHub](https://github.com/k2-fsa/sherpa-onnx), [Docs](https://k2-fsa.github.io/sherpa/onnx/index.html))
 * `T-one` for T-Tech T-one model ([GitHub](https://github.com/voicekit-team/T-one))
 
@@ -59,13 +60,15 @@ Tests of Russian ASR models were performed on a *test* subset of the [Russian Li
 | Vosk 0.54                     | greedy_search          | 2.21%    | 9.89%    | 66.7         | 121.2          |
 | Vosk 0.54                     | modified_beam_search   | 2.21%    | 9.84%    | 61.5         | 76.6           |
 | Vosk 0.54                     | onnx-asr               | 2.21%    | 9.89%    | 62.3         | 130.9          |
-| Whisper base                  | default                | 10.12%   | 38.34%   | 11.6         | 43.3           |
-| Whisper base                  | onnx-asr[^1]           | 10.64%   | 38.33%   | 23.5         | 63.1           |
-| Whisper large-v3-turbo        | default                | 2.96%    | 10.27%   | N/A          | 37.5           |
-| Whisper large-v3-turbo        | onnx-asr               | 2.64%    | 10.10%   | N/A          | 16.8/26.4[^2]  |
+| Whisper Base                  | default                    | 10.64%  | 38.31%  | 13.0         | 53.9           |
+| Whisper Base                  | onnx-asr[^1]               | 10.64%  | 38.31%  | 26.8         | 80.0           |
+| Whisper Large v3 Turbo        | default                    | 2.64%   | 10.10%  | N/A          | 27.7/59.2[^2]  |
+| Whisper Large v3 Turbo        | onnx-asr                   | 2.64%   | 10.10%  | N/A          | 34.6/62.3[^2]  |
+| Whisper Podlodka Turbo        | default                    | 2.24%   | 9.93%   | N/A          | 27.6           |
+| Whisper Podlodka Turbo        | onnx-asr                   | 2.24%   | 9.93%   | N/A          | 34.3           |
 
 [^1]: `whisper-ort` model.
-[^2]: With `fp32`/`fp16` precision.
+[^2]: GPU RTFx for FP32/FP16. CER and WER are measured in FP32.
 
 ## English ASR Models
 
@@ -83,7 +86,11 @@ Tests of English ASR models were performed on a *test* subset of the [Voxpopuli]
 | Nemo Parakeet TDT 0.6B V3 |       onnx-asr       | 3.97%  | 6.75%  | 41.2       | 294.8         |
 |     Nemo Canary 1B V2     |        default       | 4.62%  | 7.42%  | 5.2        | 42.6          |
 |     Nemo Canary 1B V2     |       onnx-asr       | 4.62%  | 7.42%  | 9.8        | 36.7          |
-|       Whisper base        |        default       | 6.88%  | 12.26% | 17.7       | 69.7          |
-|       Whisper base        |       onnx-asr[^1]   | 7.52%  | 12.76% | 35.0       | 77.9          |
-|  Whisper large-v3-turbo   |        default       | 7.23%  | 11.54% | N/A        | 55.3          |
-|  Whisper large-v3-turbo   |       onnx-asr       | 10.49% | 14.81% | N/A        | 51.4/69.2[^2] |
+| Whisper Base                  | default                    | 7.14%   | 12.42%  | 20.4         | 87.9           |
+| Whisper Base                  | onnx-asr[^1]               | 7.14%   | 12.42%  | 41.2         | 132.0          |
+| Whisper Large v3 Turbo        | default                    | 10.13%  | 14.48%  | N/A          | 41.9/92.5[^2]  |
+| Whisper Large v3 Turbo        | onnx-asr                   | 10.13%  | 14.48%  | N/A          | 51.6/97.3[^2]  |
+| Lite Whisper Turbo            | default                    | 5.97%   | 10.47%  | N/A          | 54.6           |
+| Lite Whisper Turbo            | onnx-asr                   | 5.97%   | 10.47%  | N/A          | 58.3           |
+| CrisperWhisper 2.0 Turbo      | verbatim                   | 9.89%   | 16.25%  | N/A          | 22.8           |
+| CrisperWhisper 2.0 Turbo      | onnx-asr                   | 9.89%   | 16.25%  | N/A          | 50.1           |
