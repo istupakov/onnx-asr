@@ -29,7 +29,7 @@ from onnx_asr.models.nemo import NemoConformerAED, NemoConformerTdt
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.models.whisper import WhisperHf
-from onnx_asr.resolver import ModelSpec, Resolver
+from onnx_asr.resolver import ModelSpec, OptionalFile, Resolver
 from onnx_asr.utils import (
     InvalidModelTypeInConfigError,
     ModelFileNotFoundError,
@@ -338,7 +338,8 @@ def test_kaldi_file_layout(
 
 
 @pytest.mark.parametrize("subfolder", ["", "export"])
-def test_whisper_file_layout(tmp_path: Path, subfolder: str) -> None:
+@pytest.mark.parametrize("has_generation_config", [False, True])
+def test_whisper_file_layout(tmp_path: Path, subfolder: str, has_generation_config: bool) -> None:
     expected = write_files(
         tmp_path / subfolder,
         {
@@ -350,6 +351,9 @@ def test_whisper_file_layout(tmp_path: Path, subfolder: str) -> None:
         },
     )
     expected["config"].write_text('{"model_type": "whisper"}')
+    if has_generation_config:
+        expected["generation_config"] = tmp_path / subfolder / "generation_config.json"
+        expected["generation_config"].write_text("{}", encoding="utf-8")
     resolver = create_asr_resolver("onnx-community/whisper-tiny", local_dir=tmp_path / subfolder)
     assert resolver.resolve_model(quantization="int8") == expected
 
@@ -410,6 +414,43 @@ def test_missing_vocabulary_does_not_fall_back_to_root(tmp_path: Path) -> None:
 # Model file search.
 
 
+def test_missing_optional_file_skips_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = ModelSpec(object, lambda _: {"model": "model.onnx", "generation": OptionalFile("generation_config.json")})
+    expected = write_files(tmp_path, {"model": "model.onnx"})
+    download = Mock()
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    resolver = Resolver(spec, local_dir=tmp_path, repo_id="example/model", offline=False)
+    assert resolver.resolve_model() == expected
+    download.assert_not_called()
+
+
+@pytest.mark.parametrize("has_metadata", [False, True])
+def test_cached_model_with_optional_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_metadata: bool
+) -> None:
+    spec = ModelSpec(object, lambda _: {"model": "model.onnx", "generation": OptionalFile("generation_config.json")})
+    expected = write_files(tmp_path / "export", {"model": "model.onnx"})
+    if has_metadata:
+        expected.update(write_files(tmp_path, {"generation": "export/generation_config.json"}))
+
+    download = Mock(return_value=str(tmp_path))
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    resolver = Resolver(spec, repo_id="example/model", subfolder="export", offline=True)
+    assert resolver.resolve_model() == expected
+    download.assert_called_once()
+    assert download.call_args.kwargs["local_files_only"]
+    patterns = download.call_args.kwargs["allow_patterns"]
+    assert "export/generation_config.json" not in patterns
+
+
+def test_optional_file_pattern_ambiguity(tmp_path: Path) -> None:
+    spec = ModelSpec(object, lambda _: {"generation": OptionalFile("*/generation_config.json")})
+    for directory in ("first", "second"):
+        write_files(tmp_path / directory, {"generation": "generation_config.json"})
+    with pytest.raises(MoreThanOneModelFileFoundError):
+        Resolver(spec, local_dir=tmp_path).resolve_model()
+
+
 @pytest.mark.parametrize("suffix", ["onnx", "ort"])
 def test_model_file_pattern_ambiguity(tmp_path: Path, suffix: str) -> None:
     for directory in ("first", "second"):
@@ -451,6 +492,23 @@ def test_subfolder_ort_fallback(tmp_path: Path) -> None:
 
 
 # Downloads without network access.
+
+
+@pytest.mark.parametrize("has_generation_config", [True, False])
+def test_whisper_generation_config_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_generation_config: bool
+) -> None:
+    repo_files = {
+        "encoder": "export/onnx/encoder_model.onnx",
+        "decoder": "export/onnx/decoder_model_merged.onnx",
+        "vocab": "export/vocab.json",
+        "added_tokens": "export/added_tokens.json",
+    }
+    if has_generation_config:
+        repo_files["generation_config"] = "export/generation_config.json"
+    mock_snapshot_download(tmp_path, monkeypatch, repo_files)
+    resolver = create_asr_resolver("whisper", repo_id="example/model", subfolder="export")
+    assert resolver.resolve_model() == {key: tmp_path / file for key, file in repo_files.items()}
 
 
 @pytest.mark.parametrize(("cached", "offline"), [(False, False), (True, False), (True, True)])

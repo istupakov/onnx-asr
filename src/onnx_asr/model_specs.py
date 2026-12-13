@@ -17,7 +17,7 @@ from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wav2vec2 import Wav2Vec2Ctc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
-from onnx_asr.resolver import ModelSpec, Resolver, ResolverOptions
+from onnx_asr.resolver import FilePattern, ModelSpec, OptionalFile, Resolver, ResolverOptions
 
 AsrNames = Literal[
     "gigaam-v2-ctc",
@@ -52,6 +52,7 @@ AsrNames = Literal[
 
 AsrTypeNames = Literal[
     "kaldi-rnnt",
+    "lite-whisper",
     "nemo-conformer-ctc",
     "nemo-conformer-rnnt",
     "nemo-conformer-tdt",
@@ -93,8 +94,10 @@ AsrTypes: TypeAlias = (
 VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad | MarbleNetVad | FireRedVad | TenVad
 
 
-def _file_patterns(onnx_stems: Mapping[str, str], **other_files: str) -> Callable[[str | None], Mapping[str, str]]:
-    def patterns(quantization: str | None) -> Mapping[str, str]:
+def _file_patterns(
+    onnx_stems: Mapping[str, str], **other_files: FilePattern
+) -> Callable[[str | None], Mapping[str, FilePattern]]:
+    def patterns(quantization: str | None) -> Mapping[str, FilePattern]:
         suffix = "?" + quantization if quantization else ""
         return {role: f"{stem}{suffix}.onnx" for role, stem in onnx_stems.items()} | other_files
 
@@ -104,7 +107,7 @@ def _file_patterns(onnx_stems: Mapping[str, str], **other_files: str) -> Callabl
 def _gigaam_specs() -> dict[str, ModelSpec[AsrTypes]]:
     def rnnt_files(
         prefix: str, *, vocab: str, decoder_joint_prefix: str | None = None
-    ) -> Callable[[str | None], Mapping[str, str]]:
+    ) -> Callable[[str | None], Mapping[str, FilePattern]]:
         decoder_joint_prefix = decoder_joint_prefix or prefix
         return _file_patterns(
             {
@@ -214,6 +217,15 @@ _T_ONE_CTC = ModelSpec(TOneCtc, _file_patterns({"model": "model"}))
 _WHISPER_ORT = ModelSpec(
     WhisperOrt, _file_patterns({"model": "whisper-*_beamsearch"}, vocab="vocab.json", added_tokens="added_tokens.json")
 )
+_WHISPER_HF = ModelSpec(
+    WhisperHf,
+    _file_patterns(
+        {"encoder": "**/encoder_model", "decoder": "**/decoder_model_merged"},
+        vocab="vocab.json",
+        added_tokens="added_tokens.json",
+        generation_config=OptionalFile("generation_config.json"),
+    ),
+)
 _ORUKEET = ModelSpec(
     NemoConformerTdt,
     _NEMO_TRANSDUCER_FILES,
@@ -236,14 +248,8 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     "wav2vec2-ctc": ModelSpec(Wav2Vec2Ctc, _CTC_FILES),
     "whisper-base": replace(_WHISPER_ORT, repo_id="istupakov/whisper-base-onnx"),
     "whisper-ort": _WHISPER_ORT,
-    "whisper": ModelSpec(
-        WhisperHf,
-        _file_patterns(
-            {"encoder": "**/encoder_model", "decoder": "**/decoder_model_merged"},
-            vocab="vocab.json",
-            added_tokens="added_tokens.json",
-        ),
-    ),
+    "whisper": _WHISPER_HF,
+    "lite-whisper": _WHISPER_HF,
 }
 
 _SILERO_VAD = ModelSpec(SileroVad, _file_patterns({"model": "silero_vad"}), repo_id="istupakov/silero-vad-onnx")

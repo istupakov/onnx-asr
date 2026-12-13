@@ -85,9 +85,9 @@ test-all = [
     "kaldi-native-fbank>=1.22.4",
     "nemo-toolkit[asr]>=3.0.0",
     "onnx>=1.23.2",
-    "openai-whisper>=20250625",
     "torch>=2.14.1",
     "torchaudio>=2.11.0",
+    "transformers>=5.27.0",
     { include-group = "build" },
     { include-group = "test" },
 ]
@@ -125,8 +125,12 @@ only-packages = true
 python_version = "3.12"
 strict = true
 pretty = true
-untyped_calls_exclude = ["onnxruntime", "onnxscript._internal.values.OnnxFunction.to_model_proto"]
-exclude = ["^wrappers/"]
+untyped_calls_exclude = [
+    "onnxruntime",
+    "onnxscript._internal.values.OnnxFunction.to_model_proto",
+    "transformers.models.whisper.feature_extraction_whisper.WhisperFeatureExtractor",
+]
+exclude = ["^models/", "^wrappers/"]
 
 [[tool.mypy.overrides]]
 module = ["onnxruntime.*"]
@@ -134,7 +138,7 @@ follow_untyped_imports = true
 implicit_reexport = true
 
 [[tool.mypy.overrides]]
-module = ["soundfile.*", "torch.*", "torchaudio.*", "whisper.*", "nemo.*", "kaldi_native_fbank.*"]
+module = ["soundfile.*", "torch.*", "torchaudio.*", "transformers.*", "nemo.*", "kaldi_native_fbank.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

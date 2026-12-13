@@ -249,7 +249,8 @@ class WhisperPreprocessorNumpy(_NumpyPreprocessor):
 
         mel_spectrogram = np.matmul(spectrum, self._melscale_fbanks)
         log_mel_spectrogram = np.log10(np.maximum(mel_spectrogram, self._clamp_min))
-        features = (np.maximum(log_mel_spectrogram, log_mel_spectrogram.max() - 8.0) + 4.0) / 4.0
+        peak = log_mel_spectrogram.max(axis=(1, 2), keepdims=True)
+        features = (np.maximum(log_mel_spectrogram, peak - 8.0) + 4.0) / 4.0
         return features.transpose(0, 2, 1), np.full_like(
             waveforms_lens, self._chunk_length * self._sample_rate // self._hop_length
         )
