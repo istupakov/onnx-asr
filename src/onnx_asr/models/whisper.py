@@ -47,11 +47,10 @@ class _Whisper(BaseAsr):
         with model_files["added_tokens"].open("rt", encoding="utf-8") as f:
             self._tokens |= json.load(f)
 
-        self._language_token_ids = np.array(
-            sorted(token_id for token, token_id in self._tokens.items() if re.fullmatch(r"<\|[a-z]{2,3}\|>", token)),
-            dtype=np.int64,
-        )
-
+        self._language_tokens = {
+            token[2:-2]: id for token, id in self._tokens.items() if re.fullmatch(r"<\|[a-z]{2,3}\|>", token)
+        }
+        self._language_token_ids = np.array(sorted(self._language_tokens.values()), dtype=np.int64)
         self._vocab = {id: token for token, id in self._tokens.items()}
         self._bos_token_id = self._tokens["<|startoftranscript|>"]
         self._eos_token_id = self._tokens["<|endoftext|>"]
@@ -82,6 +81,13 @@ class _Whisper(BaseAsr):
         self, input_features: OrtValue, tokens: npt.NDArray[np.int64], max_length: int = 448
     ) -> npt.NDArray[np.int64]: ...
 
+    @property
+    def _max_audio_samples(self) -> int:
+        return 30 * self._get_sample_rate()
+
+    def _get_supported_languages(self) -> tuple[str, ...] | None:
+        return super()._get_supported_languages() or tuple(sorted(self._language_tokens)) or None
+
     @abstractmethod
     def _detect_language(self, input_features: OrtValue, tokens: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]: ...
 
@@ -94,15 +100,16 @@ class _Whisper(BaseAsr):
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
+        self._check_audio_duration(waveforms_len)
+        language = kwargs.get("language")
+        language_token_id = self._language_tokens.get(str(language)) if language is not None else None
+        if language is not None and language_token_id is None:
+            raise LanguageNotSupportedError(str(language), sorted(self._language_tokens))
+
         input_encoding = self._encode(waveforms, waveforms_len)
         input_tokens = np.repeat(self._transcribe_input, len(waveforms), axis=0)
-
-        language = kwargs.get("language")
-        if language:
-            code = str(language)
-            if (token := self._tokens.get(f"<|{code}|>")) is None:
-                raise LanguageNotSupportedError(code)
-            input_tokens[:, 1] = token
+        if language_token_id is not None:
+            input_tokens[:, 1] = language_token_id
         else:
             input_tokens_detect_lang = np.repeat(self._detect_lang_input, len(waveforms), axis=0)
             input_tokens[:, 1] = self._detect_language(input_encoding, input_tokens_detect_lang)

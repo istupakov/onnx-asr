@@ -40,7 +40,7 @@ import onnx_asr
 model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["CPUExecutionProvider"])
 ```
 
-To load model files from a local directory, pass `path="models/parakeet-v3"` to `load_model()`. The `hub` extra is not needed for local loading, so if you only use local models, you can just install `onnx-asr[cpu]`.
+To load model files from a local directory, pass `path="models/parakeet-v3"` to `load_model()`. For local CPU inference, `onnx-asr[cpu]` is sufficient, but the `hub` extra also lets you read model card metadata.
 
 For local models, `pip install onnx-asr` is enough if you already have a compatible version of ONNX Runtime installed.
 
@@ -259,7 +259,7 @@ The supported platforms are primarily determined by available ONNX Runtime wheel
 |---------|-----------------|
 | numpy | 1.23.5 |
 | onnxruntime | 1.18.1 |
-| huggingface-hub | 0.25.0 (optional, for model downloading) |
+| huggingface-hub | 0.25.0 (optional, for model downloads and reading model card metadata) |
 
 > [!NOTE]
 > CI tests these minimum versions. Some models may require a newer ONNX Runtime.

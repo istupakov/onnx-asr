@@ -78,7 +78,7 @@ or [`TimestampedSegmentResult`][onnx_asr.adapters.TimestampedSegmentResult], res
     options:
       heading_level: 4
       merge_init_into_class: false
-      members: [recognize, recognize_segments]
+      members: [supported_languages, max_audio_duration_s, recognize, recognize_segments]
 
 ::: onnx_asr.adapters.TimeSpans
     options:
@@ -173,6 +173,10 @@ objects for one recording, or `(index, result)` pairs for a list of recordings.
       heading_level: 3
 
 ::: onnx_asr.utils.AudioLoadingError
+    options:
+      heading_level: 3
+
+::: onnx_asr.utils.AudioTooLongError
     options:
       heading_level: 3
 

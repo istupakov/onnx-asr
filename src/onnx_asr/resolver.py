@@ -191,6 +191,8 @@ class Resolver(Generic[T]):
             for suffix in (".ort", ".onnx?data")
         ]
         patterns_to_download = [(self.subfolder / file).as_posix() for file in files]
+        if not local_files_only:
+            patterns_to_download.append("README.md")
         return self._download(patterns_to_download, local_files_only=local_files_only)
 
     def _download(self, files: list[str], *, local_files_only: bool) -> Path:
@@ -247,6 +249,8 @@ class Resolver(Generic[T]):
                 files[key] = self._find_file(path, pattern)
         if (config := path / "config.json").is_file():
             files["config"] = config
+        if (readme := root / "README.md").is_file():
+            files["readme"] = readme
         return files
 
     def resolve_config(self) -> Path:
@@ -267,7 +271,7 @@ class Resolver(Generic[T]):
             quantization: Existing export variant, or `None` to use the default files.
 
         Returns:
-            Paths keyed by file role, including optional `config`.
+            Paths keyed by file role, including optional `config` and `readme`.
 
         """
         if quantization is None:

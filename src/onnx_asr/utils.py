@@ -15,6 +15,17 @@ SampleRates = Literal[8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_
 """Supported sample rates."""
 
 
+def read_model_card(path: Path) -> dict[str, object]:
+    """Read local Hugging Face model card metadata, or return an empty dict if unavailable."""
+    try:
+        from huggingface_hub import ModelCard  # noqa: PLC0415
+
+        card = ModelCard(path.read_text(encoding="utf-8"), ignore_metadata_errors=True)
+        return cast(dict[str, object], card.data.to_dict())  # type: ignore[no-untyped-call]
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def is_supported_sample_rate(sample_rate: int) -> TypeGuard[SampleRates]:
     """Sample rate is supported."""
     return sample_rate in get_args(SampleRates)
@@ -102,6 +113,17 @@ class LanguageNotSupportedError(ValueError):
         if languages is not None:
             message += f" Supported codes: {', '.join(languages)}."
         super().__init__(message)
+
+
+class AudioTooLongError(ValueError):
+    """An audio segment exceeds the model's input limit."""
+
+    def __init__(self, length: int, limit: int, sample_rate: int) -> None:
+        """Create error."""
+        super().__init__(
+            f"Audio duration ({length / sample_rate} s) exceeds the model limit ({limit / sample_rate} s). "
+            "Use with_vad() to split the recording or provide shorter segments."
+        )
 
 
 class AudioLoadingError(ValueError):

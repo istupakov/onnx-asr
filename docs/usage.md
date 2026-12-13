@@ -99,12 +99,28 @@ for text in model.recognize(["test1.wav", "test2.wav", "test3.wav", "test4.wav"]
     print(text)
 ```
 
+### Supported languages
+
+[`model.supported_languages`][onnx_asr.adapters.AsrAdapter.supported_languages]
+returns a sorted tuple of input language codes or `None` if unknown.
+
+```py
+import onnx_asr
+
+model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3")
+print(model.supported_languages)
+```
+
+Reading language codes from model card metadata requires the [`hub` extra](installation.md#quick-install).
+Accessing the property never triggers a download.
+
 ### Language selection
 
 Pass a language code such as `"ru"` or `"en"` as
 [`language`][onnx_asr.adapters.AsrAdapter.recognize(language)] to `recognize()`.
 The same setting applies to every recording in a batch. Supported codes and defaults
-depend on the model. An unsupported code raises
+depend on the model. Models without language selection ignore `language`.
+For models with language selection, an unrecognized code raises
 [`LanguageNotSupportedError`][onnx_asr.utils.LanguageNotSupportedError].
 
 === "Whisper"
@@ -183,6 +199,14 @@ import onnx_asr
 model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3").with_timestamps()
 print(model.recognize("test1.wav"))
 ```
+
+### Maximum audio duration
+
+[`model.max_audio_duration_s`][onnx_asr.adapters.AsrAdapter.max_audio_duration_s]
+returns the maximum duration of a single ASR segment in seconds or `None` if unknown.
+With [VAD](#vad-voice-activity-detection), this limit applies to each segment.
+Exceeding a known limit raises [`AudioTooLongError`][onnx_asr.utils.AudioTooLongError].
+For Whisper, the limit is 30 seconds.
 
 ## Long recordings and speech intervals { #vad-voice-activity-detection }
 
