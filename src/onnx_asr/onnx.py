@@ -197,6 +197,10 @@ def create_onnx_session(
 
 def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
     """Get onnxruntime device type and id from session."""
+    if hasattr(session, "get_output_memory_infos"):
+        info = session.get_output_memory_infos()[0]
+        return info.name.lower(), info.device_id
+
     provider = session.get_providers()[0]
     match provider:
         case "CUDAExecutionProvider" | "ROCMExecutionProvider":
@@ -204,6 +208,6 @@ def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
         case "DmlExecutionProvider":
             device_type = "dml"
         case _:
-            device_type = "cpu"
+            return "cpu", 0
 
     return device_type, int(session.get_provider_options()[provider].get("device_id", 0))

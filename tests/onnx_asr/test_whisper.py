@@ -4,10 +4,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+import numpy.typing as npt
 import onnxruntime
 import pytest
 
-from onnx_asr.models.whisper import WhisperHf, WhisperOrt
+from onnx_asr.adapters import TextResultsAsrAdapter
+from onnx_asr.models.whisper import WhisperHf, WhisperOrt, _DecodedBatch
+from onnx_asr.models.whisper_alignment import align_tokens
 
 
 def test_whisper_hf_detect_language_excludes_non_language_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,7 +70,7 @@ def test_whisper_hf_suppress_tokens(
 
     features = onnxruntime.OrtValue.ortvalue_from_numpy(np.zeros((1, 1), dtype=np.float32))
     prefix = np.array([[0, 1, 5, 6]], dtype=np.int64)
-    np.testing.assert_array_equal(asr._decoding(features, prefix, max_length=6)[0, 4:], expected)
+    np.testing.assert_array_equal(asr._decoding(features, prefix, 6).tokens[0], expected)
 
 
 def test_whisper_hf_crisper_verbatim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,8 +139,12 @@ def test_whisper_ort_token_masks(mask_inputs: str, tmp_path: Path, monkeypatch: 
     preprocessor = Mock(return_value=(features, None))
     asr = WhisperOrt(files, Mock(return_value=preprocessor), {})
 
-    results = asr.recognize_batch(np.zeros((2, 8), dtype=np.float32), np.full(2, 8, dtype=np.int64))
+    results = list(
+        asr.recognize_batch(np.zeros((2, 8), dtype=np.float32), np.full(2, 8, dtype=np.int64), need_timestamps=True)
+    )
     assert [result.text for result in results] == ["a", "b"]
+    assert [result.tokens for result in results] == [["a"], ["b"]]
+    assert all(r.timestamps is None and r.logprobs is None for r in results)
 
     detection, transcription = [call.args[1] for call in model.run.call_args_list]
     np.testing.assert_array_equal(transcription["decoder_input_ids"], [[0, 1, 4, 5], [0, 3, 4, 5]])
@@ -153,3 +160,93 @@ def test_whisper_ort_token_masks(mask_inputs: str, tmp_path: Path, monkeypatch: 
     else:
         assert "prefix_vocab_mask" not in detection
         assert "prefix_vocab_mask" not in transcription
+
+
+def test_whisper_split_utf8_and_special_tokens() -> None:
+    asr = WhisperHf.__new__(WhisperHf)
+    asr.config = {}
+    asr._eos_token_id = 4
+    asr._vocab = {0: b"\xd1", 1: b"\x91", 3: b"!"}
+    batch = _DecodedBatch(np.array([[0, 1, 2, 3, 4, 0]]), np.array([[-1, -2, -3, -4, -5, -6]], dtype=np.float32))
+    result = next(asr._decode_batch(batch, np.array([16000], dtype=np.int64)))
+    assert result.text == "ё!"
+    assert result.tokens == ["", "ё", "!"]
+    assert result.logprobs == [-1, -2, -4]
+    assert result.timestamps is None
+
+
+def test_whisper_alignment_trims_padding() -> None:
+    weights = np.array([[1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1]], dtype=np.float32)
+    assert align_tokens([weights, 1 - weights], 6 * 320, 3) == [0, 0.06]
+    assert align_tokens([weights], 1, 7) == [0]
+    assert align_tokens([], 1, 7) == []
+
+
+def test_whisper_alignment_prefers_left_on_ties() -> None:
+    weights = np.array([[1, 1, 1, 1, 0.5, 0, 0, 0]], dtype=np.float32)
+    assert align_tokens([weights, 1 - weights], 8 * 320, 7) == [0, 0.1]
+
+
+@pytest.mark.parametrize("heads", [[[0, 1]], [[0, 2]], [[0, 1], [1, 0]], []])
+def test_whisper_hf_token_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heads: list[list[int]]) -> None:
+    files = {
+        name: tmp_path / name for name in ("config", "vocab", "added_tokens", "generation_config", "encoder", "decoder")
+    }
+    files["config"].write_text('{"median_filter_width": 3}', encoding="utf-8")
+    files["generation_config"].write_text(
+        json.dumps({"alignment_heads": heads, "suppress_tokens": [0], "begin_suppress_tokens": [1]}), encoding="utf-8"
+    )
+    files["vocab"].write_text('{"<|startoftranscript|>": 0, "<|endoftext|>": 2, "a": 5, "b": 6}', encoding="utf-8")
+    files["added_tokens"].write_text('{"<|en|>": 1, "<|transcribe|>": 3, "<|notimestamps|>": 4}', encoding="utf-8")
+    decoder = Mock()
+    decoder.get_inputs.return_value = []
+    decoder.get_outputs.return_value = [
+        SimpleNamespace(name="cross_attentions.0", shape=["batch", 2, "tokens", "frames"])
+    ]
+    monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", Mock(return_value=decoder))
+    monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", Mock(return_value=("cpu", 0)))
+    asr = WhisperHf(files, Mock(), {})
+    monkeypatch.setattr(asr, "_encode", Mock())
+    adapter = TextResultsAsrAdapter(asr, Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths)))
+    waves: list[str | Path | npt.NDArray[np.float32]] = [
+        np.zeros(1920, dtype=np.float32),
+        np.zeros(3200, dtype=np.float32),
+    ]
+    weights = np.zeros((2, 2, 1, 10), dtype=np.float32)
+    weights[:, 1, :, :3] = 1
+    bindings = []
+    supported = heads == [[0, 1]]
+    for details in (False, True):
+        for step, ids in enumerate(([5, 2], [6, 2], [2, 2])):
+            logits = np.eye(7, dtype=np.float32)[ids, None]
+            logits[:, :, 0] = 10
+            if step == 0:
+                logits[:, :, 1] = 9
+            outputs = [onnxruntime.OrtValue.ortvalue_from_numpy(logits)]
+            if details and supported and step:
+                outputs.append(onnxruntime.OrtValue.ortvalue_from_numpy(weights if step == 1 else 1 - weights))
+            binding = Mock()
+            binding.get_outputs.return_value = outputs
+            bindings.append(binding)
+    decoder.io_binding.side_effect = bindings
+    assert list(adapter.recognize(waves, language="en", batch_size=2)) == ["ab", ""]
+    first, second = adapter.with_timestamps().recognize(waves, language="en", batch_size=2)
+    assert first.tokens == ["a", "b"]
+    assert second.tokens == []
+    assert first.timestamps == ([0.0, 0.06] if supported else None)
+    assert second.timestamps == ([] if supported else None)
+    assert first.end_timestamps is None
+    assert first.logprobs == pytest.approx([-np.log(1 + 4 / np.e), -np.log(1 + 5 / np.e)])
+    assert second.logprobs == []
+    for i, binding in enumerate(bindings):
+        assert binding.bind_output.call_count == 1 + int(supported and i >= 4)
+
+
+def test_whisper_generation_limit_repeats_last_timestamp() -> None:
+    asr = WhisperHf.__new__(WhisperHf)
+    asr.config = {"median_filter_width": 1}
+    asr._eos_token_id = 0
+    asr._vocab = {1: b"a"}
+    weights = np.array([[[1, 1, 0, 0]]], dtype=np.float32)
+    batch = _DecodedBatch(np.array([[1, 1, 1]]), attention=[weights, 1 - weights])
+    assert next(asr._decode_batch(batch, np.array([1280], dtype=np.int64))).timestamps == [0, 0.04, 0.04]

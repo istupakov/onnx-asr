@@ -49,6 +49,8 @@ class AsrConfig(TypedDict, total=False):
     max_sequence_length: int
     language_slots: dict[str, int]
     default_language: str
+    median_filter_width: int
+    alignment_heads: list[list[int]]
 
 
 class Asr(Protocol):
