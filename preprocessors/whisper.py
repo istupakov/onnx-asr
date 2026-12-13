@@ -54,7 +54,8 @@ def create_preprocessor(n_mels: Literal[80, 128], *, conv: bool = False) -> Onnx
             spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
         mel_spectrogram = op.MatMul(spectrogram, filters)
         log_mel_spectrogram = op.Log(op.Clip(mel_spectrogram, clamp_min)) / ln10
-        log_mel_spectrogram = (op.Max(log_mel_spectrogram, op.ReduceMax(log_mel_spectrogram) - 8) + 4) / 4.0
+        peak = op.ReduceMax(log_mel_spectrogram, axes=[1, 2], keepdims=1)
+        log_mel_spectrogram = (op.Max(log_mel_spectrogram, peak - 8) + 4) / 4.0
         features = op.Transpose(log_mel_spectrogram, perm=[0, 2, 1])
         features_lens = op.ConstantOfShape(op.Shape(waveforms_lens), value=features_length)
         return features, features_lens
