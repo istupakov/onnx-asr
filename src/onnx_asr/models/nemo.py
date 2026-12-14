@@ -1,13 +1,14 @@
 """NeMo model implementations."""
 
 from collections.abc import Callable, Iterable, Iterator
+from math import ceil
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 
 from onnx_asr.asr import _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
@@ -25,10 +26,14 @@ class _NemoConformer(_AsrWithDecoding):
     def _subsampling_factor(self) -> int:
         return self.config.get("subsampling_factor", 8)
 
-    def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
-        return "audio_signal:{batch}x{features_size}x{len},length:{batch}".format(
-            len=waveform_len_ms // 10, features_size=self._features_size, **kwargs
-        )
+    @staticmethod
+    def _feature_frames(waveform_len_ms: int) -> int:
+        # Centered STFT includes one extra frame even though NeMo masks it.
+        return waveform_len_ms // 10 + 1
+
+    def _encoder_shapes(self, batch: int, waveform_len_ms: int) -> str:
+        frames = self._feature_frames(waveform_len_ms)
+        return f"audio_signal:{batch}x{self._features_size}x{frames},length:{batch}"
 
 
 class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
@@ -132,31 +137,33 @@ class NemoConformerAED(_NemoConformer):
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options)
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
-        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
+        self._decoder = create_onnx_session(model_files["decoder"], onnx_options, transform_shapes=self._decoder_shapes)
 
         self._tokens = {token: id for id, token in self._vocab.items()}
         self._eos_token_id = self._tokens["<|endoftext|>"]
-        self._transcribe_input = np.array(
-            [
-                [
-                    self._tokens[" "],
-                    self._tokens["<|startofcontext|>"],
-                    self._tokens["<|startoftranscript|>"],
-                    self._tokens["<|emo:undefined|>"],
-                    self._tokens["<|en|>"],
-                    self._tokens["<|en|>"],
-                    self._tokens["<|pnc|>"],
-                    self._tokens["<|noitn|>"],
-                    self._tokens["<|notimestamp|>"],
-                    self._tokens["<|nodiarize|>"],
-                ]
-            ],
-            dtype=np.int64,
+        # Flash has a separate space token per tokenizer. Only v2 prefixes the prompt with a space.
+        self._prefix = [self._tokens[" "]] if list(self._vocab.values()).count(" ") == 1 else []
+        mems = next(x for x in self._decoder.get_inputs() if x.name == "decoder_mems")
+        self._cache_slots, self._hidden_size = mems.shape[0], mems.shape[3]
+
+    def _decoder_shapes(self, batch: int, waveform_len_ms: int, point: str) -> str:
+        slots = 2 * self.config["decoder_layers"]
+        hidden = self.config["decoder_hidden_size"]
+        frames = ceil(self._feature_frames(waveform_len_ms) / self._subsampling_factor)
+        tokens, history = {
+            "min": (1, 0),
+            "opt": (1, 32),
+            "max": (10, self._max_sequence_length - 1),
+        }[point]
+        return (
+            f"input_ids:{batch}x{tokens},encoder_embeddings:{batch}x{frames}x{slots * hidden},"
+            f"encoder_mask:{batch}x{frames},decoder_mems:{slots}x{batch}x{history}x{hidden}"
         )
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
-        return [*TensorRtOptions.get_provider_names(), "CoreMLExecutionProvider"]
+        # CoreML rejects the empty decoder cache on the first step.
+        return ["CoreMLExecutionProvider"]
 
     @property
     def _max_sequence_length(self) -> int:
@@ -185,7 +192,7 @@ class NemoConformerAED(_NemoConformer):
         logits, decoder_hidden_states = self._decoder.run(
             ["logits", "decoder_hidden_states"],
             {
-                "input_ids": input_ids if decoder_mems.shape[2] == 0 else input_ids[:, -1:],
+                "input_ids": input_ids,
                 "encoder_embeddings": encoder_embeddings,
                 "encoder_mask": encoder_mask,
                 "decoder_mems": decoder_mems,
@@ -203,38 +210,44 @@ class NemoConformerAED(_NemoConformer):
         **kwargs: object | None,
     ) -> Iterator[tuple[Iterable[int], None, Iterable[float], None]]:
         batch_size = encoder_embeddings.shape[0]
-        batch_tokens = np.repeat(self._transcribe_input, batch_size, axis=0)
-
-        if language := kwargs.get("language"):
-            batch_tokens[:, 4:6] = self._tokens[f"<|{language}|>"]
-        if target_language := kwargs.get("target_language"):
-            batch_tokens[:, 5] = self._tokens[f"<|{target_language}|>"]
-
+        language = kwargs.get("language") or "en"
+        target = kwargs.get("target_language") or language
         pnc = kwargs.get("pnc")
-        if pnc is not None:
-            if isinstance(pnc, bool):
-                pnc = "pnc" if pnc else "nopnc"
-            batch_tokens[:, 6] = self._tokens[f"<|{pnc}|>"]
+        if isinstance(pnc, bool):
+            pnc = "pnc" if pnc else "nopnc"
 
-        prefix_len = batch_tokens.shape[1]
-        shapes = {x.name: x.shape for x in self._decoder.get_inputs()}
-        decoder_mems = np.empty((shapes["decoder_mems"][0], batch_size, 0, shapes["decoder_mems"][3]), dtype=np.float32)
-        batch_logprobs = np.zeros((batch_size, 0), dtype=np.float32)
-        while batch_tokens.shape[1] < self._max_sequence_length:
-            logits, decoder_mems = self._decode(batch_tokens, encoder_embeddings, encoder_mask, decoder_mems)
-
-            next_tokens = np.argmax(logits[:, -1], axis=-1)
-            if (next_tokens == self._eos_token_id).all():
+        prompt = [
+            *self._prefix,
+            self._tokens["<|startofcontext|>"],
+            self._tokens["<|startoftranscript|>"],
+            self._tokens["<|emo:undefined|>"],
+            self._tokens[f"<|{language}|>"],
+            self._tokens[f"<|{target}|>"],
+            self._tokens[f"<|{pnc or 'pnc'}|>"],
+            self._tokens["<|noitn|>"],
+            self._tokens["<|notimestamp|>"],
+            self._tokens["<|nodiarize|>"],
+        ]
+        input_ids = np.tile(np.asarray(prompt, dtype=np.int64), (batch_size, 1))
+        decoder_mems = np.empty((self._cache_slots, batch_size, 0, self._hidden_size), dtype=np.float32)
+        tokens: list[list[int]] = [[] for _ in range(batch_size)]
+        logprobs: list[list[float]] = [[] for _ in range(batch_size)]
+        finished = np.zeros(batch_size, dtype=bool)
+        for _ in range(self._max_sequence_length - len(prompt)):
+            logits, decoder_mems = self._decode(input_ids, encoder_embeddings, encoder_mask, decoder_mems)
+            scores = logits[:, -1]
+            next_ids = scores.argmax(axis=-1)
+            finished |= next_ids == self._eos_token_id
+            if finished.all():
                 break
 
-            next_logprobs = np.take_along_axis(logits[:, -1], next_tokens[:, None], axis=-1).squeeze(axis=-1)
-            batch_tokens = np.concatenate((batch_tokens, next_tokens[:, None]), axis=-1)
-            batch_logprobs = np.concatenate((batch_logprobs, next_logprobs[:, None]), axis=-1)
+            for i in np.flatnonzero(~finished):
+                token = int(next_ids[i])
+                if not self._vocab[token].startswith("<|"):
+                    tokens[i].append(token)
+                    logprobs[i].append(float(scores[i, token]))
+            next_ids[finished] = self._eos_token_id
+            input_ids = next_ids[:, None]
 
-        for tokens, logprobs in zip(batch_tokens[:, prefix_len:], batch_logprobs, strict=True):
-            yield (
-                [id for id in tokens if not self._vocab[id].startswith("<|")],
-                None,
-                logprobs[tokens != self._eos_token_id],
-                None,
-            )
+        for ids, probs in zip(tokens, logprobs, strict=True):
+            yield ids, None, probs, None

@@ -1,0 +1,147 @@
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from onnx_asr.models.nemo import NemoConformerAED
+from onnx_asr.onnx import OnnxSessionOptions
+
+
+@pytest.fixture
+def decoder() -> Mock:
+    session = Mock()
+    mems = Mock(shape=[8, "batch", "history", 64])
+    mems.name = "decoder_mems"
+    session.get_inputs.return_value = [mems]
+    return session
+
+
+def make_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    decoder: Mock,
+    *,
+    flash: bool,
+    options: OnnxSessionOptions | None = None,
+    layers: int | None = None,
+) -> NemoConformerAED:
+    tokens = [
+        "▁",
+        "<|endoftext|>",
+        "<|startofcontext|>",
+        "<|startoftranscript|>",
+        "<|emo:undefined|>",
+        "<|en|>",
+        "<|de|>",
+        "<|pnc|>",
+        "<|nopnc|>",
+        "<|noitn|>",
+        "<|notimestamp|>",
+        "<|nodiarize|>",
+        "hello",
+        "world",
+    ]
+    if flash:
+        tokens.append("▁")
+    vocab = tmp_path / "vocab.txt"
+    vocab.write_text("".join(f"{token} {i}\n" for i, token in enumerate(tokens)), encoding="utf-8")
+    files = {"vocab": vocab, "encoder": tmp_path / "encoder.onnx", "decoder": tmp_path / "decoder-model.onnx"}
+    if layers is not None:
+        files["config"] = tmp_path / "config.json"
+        files["config"].write_text(json.dumps({"decoder_layers": layers, "decoder_hidden_size": 64}), encoding="utf-8")
+    if options is None:
+        monkeypatch.setattr("onnx_asr.models.nemo.create_onnx_session", Mock(side_effect=[Mock(), decoder]))
+    return NemoConformerAED(files, Mock(), options or {})
+
+
+def step(*ids: int) -> tuple[np.ndarray, np.ndarray]:
+    scores = np.full((len(ids), 1, 15), -100, dtype=np.float32)
+    scores[np.arange(len(ids)), 0, ids] = -np.asarray(ids)
+    return scores, np.empty((8, len(ids), 1, 64), dtype=np.float32)
+
+
+@pytest.mark.parametrize("flash", [True, False])
+def test_canary_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock, flash: bool) -> None:
+    model = make_model(tmp_path, monkeypatch, decoder, flash=flash)
+    decoder.run.return_value = step(1)
+    args = (np.zeros((1, 2, 64), np.float32), np.ones((1, 2), np.int64))
+    assert list(model._decoding(*args)) == [([], None, [], None)]
+    prefix = [] if flash else [0]
+    assert decoder.run.call_args.args[1]["input_ids"].tolist() == [[*prefix, 2, 3, 4, 5, 5, 7, 9, 10, 11]]
+    list(model._decoding(*args, language="de", target_language="en", pnc=False))
+    assert decoder.run.call_args.args[1]["input_ids"].tolist() == [[*prefix, 2, 3, 4, 6, 5, 8, 9, 10, 11]]
+    decoder.get_inputs.assert_called_once()
+
+
+def test_canary_batch_eos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
+    model = make_model(tmp_path, monkeypatch, decoder, flash=True)
+    # The first sequence ends early. The second emits a control token between words.
+    decoder.run.side_effect = [step(1, 12), step(13, 7), step(12, 13), step(13, 1)]
+    results = list(model._decoding(np.zeros((2, 2, 64), np.float32), np.ones((2, 2), np.int64)))
+    assert results == [([], None, [], None), ([12, 13], None, [-12, -13], None)]
+    feeds = [call.args[1] for call in decoder.run.call_args_list]
+    assert feeds[0]["decoder_mems"].shape == (8, 2, 0, 64)
+    assert [feed["input_ids"].tolist() for feed in feeds[1:]] == [[[1], [12]], [[1], [7]], [[1], [13]]]
+
+
+@pytest.mark.parametrize(
+    ("provider", "prefix"),
+    [
+        ("TensorrtExecutionProvider", "trt"),
+        ("NvTensorRTRTXExecutionProvider", "nv"),
+    ],
+)
+@pytest.mark.parametrize(("flash", "slots"), [(True, 8), (False, 16)])
+def test_canary_profiles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    decoder: Mock,
+    provider: str,
+    prefix: str,
+    flash: bool,
+    slots: int,
+) -> None:
+    assert provider not in NemoConformerAED._get_excluded_providers()
+    assert "CoreMLExecutionProvider" in NemoConformerAED._get_excluded_providers()
+    sessions = Mock(side_effect=[Mock(), decoder])
+    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", sessions)
+    make_model(
+        tmp_path,
+        monkeypatch,
+        decoder,
+        flash=flash,
+        layers=slots // 2,
+        options={
+            "providers": [(provider, {f"{prefix}_profile_opt_shapes": "custom"})],
+            "tensorrt_profile": {"max": {"waveform_len_ms": 24000, "batch": 3}},
+        },
+    )
+    encoder, decoder_call = sessions.call_args_list
+    assert encoder.kwargs["providers"] == decoder_call.kwargs["providers"] == [provider]
+    assert encoder.kwargs["provider_options"][0][f"{prefix}_profile_max_shapes"] == "audio_signal:3x80x2401,length:3"
+    dec = decoder_call.kwargs
+    assert dec["provider_options"] == [
+        {
+            f"{prefix}_profile_min_shapes": (
+                f"input_ids:1x1,encoder_embeddings:1x1x{slots * 64},encoder_mask:1x1,decoder_mems:{slots}x1x0x64"
+            ),
+            f"{prefix}_profile_opt_shapes": "custom",
+            f"{prefix}_profile_max_shapes": (
+                f"input_ids:3x10,encoder_embeddings:3x301x{slots * 64},"
+                f"encoder_mask:3x301,decoder_mems:{slots}x3x1023x64"
+            ),
+        }
+    ]
+
+
+@pytest.mark.parametrize("provider", ["CPUExecutionProvider", "CUDAExecutionProvider"])
+def test_canary_legacy_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock, provider: str) -> None:
+    sessions = Mock(side_effect=[Mock(), decoder])
+    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", sessions)
+    providers = [provider]
+    make_model(tmp_path, monkeypatch, decoder, flash=True, options={"providers": providers})
+    encoder, decoder_call = sessions.call_args_list
+    assert encoder.kwargs["providers"] == decoder_call.kwargs["providers"] == providers
+    assert not decoder_call.kwargs.get("provider_options")
