@@ -47,6 +47,8 @@ class AsrConfig(TypedDict, total=False):
     max_audio_samples: int
     max_tokens_per_step: int
     max_sequence_length: int
+    decoder_layers: int
+    decoder_hidden_size: int
     language_slots: dict[str, int]
     default_language: str
     median_filter_width: int

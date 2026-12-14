@@ -3,7 +3,7 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import nemo.collections.asr as nemo_asr
 import numpy as np
@@ -25,7 +25,7 @@ class NemoASR:
         self.model: Any = nemo_asr.models.ASRModel.from_pretrained(model_name=model_name).to(self.device)
         if decoder_type:
             self.model.change_decoding_strategy({"strategy": "greedy_batch"}, decoder_type=decoder_type)
-        else:
+        elif not isinstance(self.model, nemo_asr.models.EncDecMultiTaskModel):
             self.model.change_decoding_strategy({"strategy": "greedy_batch"})
         self.model.eval()
 
@@ -56,20 +56,31 @@ class NemoASR:
         """Export model to ONNX."""
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
+        cfg = self.model.cfg
+        vocab = self.model.tokenizer.vocab
         if isinstance(self.model, nemo_asr.models.EncDecMultiTaskModel):
             self.model.to("cpu")
-            _CanaryEncoder(self.model).export().save(path / "encoder-model.onnx")
-            _CanaryDecoder(self.model).export(path / "decoder-model.onnx")
-            model_type = "nemo-conformer-aed"
+            _CanaryEncoder(self.model).export(path / "encoder-model.onnx")
+            decoder = _CanaryDecoder(self.model)
+            decoder.export(path / "decoder-model.onnx")
+            hop = round(cfg.preprocessor.window_stride * cfg.sample_rate)
+            config = {
+                "model_type": "nemo-conformer-aed",
+                "max_audio_samples": cfg.encoder.pos_emb_max_len * cfg.encoder.subsampling_factor * hop - 1,
+                "max_sequence_length": decoder.max_sequence_length,
+                "decoder_layers": len(decoder.decoder.layers),
+                "decoder_hidden_size": decoder.hidden_size,
+            }
         else:
             self.model.export(str(path / "model.onnx"))
-            model_type = "nemo-conformer"
+            config = {"model_type": "nemo-conformer"}
+            vocab = [*vocab, "<blk>"]
 
         with (path / "config.json").open("w") as f:
-            json.dump({"model_type": model_type, "features_size": self.model.cfg.preprocessor.features}, f, indent=4)
+            json.dump({**config, "features_size": cfg.preprocessor.features}, f, indent=4)
 
         with (path / "vocab.txt").open("wt") as f:
-            for i, token in enumerate([*self.model.tokenizer.vocab, "<blk>"]):
+            for i, token in enumerate(vocab):
                 f.write(f"{token} {i}\n")
 
 
@@ -85,7 +96,7 @@ class MarbleNetVad(torch.nn.Module):
     def forward(self, features: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
         """Compute frame logits from mel features."""
         encoded, _ = self.encoder(audio_signal=features, length=lengths)
-        return self.decoder(encoded.transpose(1, 2))
+        return cast(torch.Tensor, self.decoder(encoded.transpose(1, 2)))
 
     @torch.no_grad()
     def export(self, path: str | Path) -> None:
@@ -118,36 +129,73 @@ class _CanaryEncoder(torch.nn.Module):
     def __init__(self, model: nemo_asr.models.EncDecMultiTaskModel):
         super().__init__()
         self.encoder = model.encoder
-        self.encoder_decoder_proj = model.encoder_decoder_proj
+        self.proj = model.encoder_decoder_proj
+        self.cross_kv = torch.nn.ModuleList(
+            proj
+            for layer in model.transf_decoder.decoder.layers
+            for proj in (layer.second_sub_layer.key_net, layer.second_sub_layer.value_net)
+        )
 
     def forward(self, audio_signal: torch.Tensor, length: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         encoded, encoded_len = self.encoder(audio_signal=audio_signal, length=length)
-        encoder_embeddings = self.encoder_decoder_proj(encoded.permute(0, 2, 1))
+        x = self.proj(encoded.transpose(1, 2))
+        mask = torch.arange(x.shape[1], device=x.device) < encoded_len[:, None]
+        # Pack cross-attention keys and values into the existing batch-first output.
+        return torch.cat([proj(x) for proj in self.cross_kv], dim=-1), mask.long()
 
-        arange = torch.arange(encoder_embeddings.shape[1], device=encoded_len.device)
-        encoder_mask = arange.expand(encoded_len.shape[0], encoder_embeddings.shape[1]) < encoded_len.unsqueeze(1)
-
-        return encoder_embeddings, encoder_mask.to(torch.int64)
-
-    def export(self) -> torch.onnx.ONNXProgram:
+    def export(self, filename: Path) -> None:
         batch = torch.export.Dim("batch", min=1)
-        seq_len = torch.export.Dim("seq_len", min=9)
-        return torch.onnx.export(
+        program = torch.onnx.export(
             self.eval(),
             self.encoder.input_example(2),
             input_names=["audio_signal", "length"],
             output_names=["encoder_embeddings", "encoder_mask"],
-            dynamic_shapes={"audio_signal": {0: batch, 2: seq_len}, "length": {0: batch}},
-            verify=True,
+            dynamic_shapes=({0: batch, 2: torch.export.Dim("seq_len", min=9)}, {0: batch}),
+            dynamo=True,
+            opset_version=20,
         )
+        program = cast(torch.onnx.ONNXProgram, program)
+        _remove_repeated_relu_masks(program.model.graph)
+        program.save(filename)
+
+
+def _remove_repeated_relu_masks(graph: Any) -> None:
+    # TensorRT miscompiles NeMo's repeated subsampling mask around ReLU.
+    # For a binary mask m, relu(x * m) * m == relu(x) * m.
+    for relu in list(graph):
+        if relu.op_type != "Relu":
+            continue
+        before = relu.inputs[0].producer()
+        users = relu.outputs[0].consumers()
+        if before is None or before.op_type != "Mul" or len(users) != 1:
+            continue
+        after = next(iter(users))
+        if after.op_type == "Mul" and before.inputs[1] is after.inputs[1]:
+            relu.replace_input_with(0, before.inputs[0])
+            if not before.outputs[0].uses():
+                graph.remove(before)
+
+
+def _attention(attn: Any, x: torch.Tensor, key: torch.Tensor, value: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
+    q = attn.transpose_for_scores(attn.query_net(x)) / attn.attn_scale
+    k = attn.transpose_for_scores(key) / attn.attn_scale
+    v = attn.transpose_for_scores(value)
+    weights = torch.softmax(q @ k.transpose(-1, -2) + bias, dim=-1)
+    return cast(torch.Tensor, attn.out_projection((weights @ v).transpose(1, 2).reshape(x.shape)))
 
 
 class _CanaryDecoder(torch.nn.Module):
     def __init__(self, model: nemo_asr.models.EncDecMultiTaskModel):
         super().__init__()
-        self.decoder = model.transf_decoder
+        self.embedding = model.transf_decoder.embedding
+        self.decoder = model.transf_decoder.decoder
         self.classifier = model.log_softmax
-        self.eos = model.tokenizer.eos_id
+        self.pad = model.tokenizer.pad_id
+        self.flash = model.cfg.tokenizer.type == "agg"
+        cfg = model.cfg
+        self.hidden_size = cfg.transf_decoder.config_dict.hidden_size
+        self.max_sequence_length = cfg.transf_decoder.config_dict.max_sequence_length
+        self.frames_per_second = round(1 / cfg.preprocessor.window_stride) // cfg.encoder.subsampling_factor
 
     def forward(
         self,
@@ -156,128 +204,57 @@ class _CanaryDecoder(torch.nn.Module):
         encoder_mask: torch.Tensor,
         decoder_mems: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        decoder_embeddings = self.decoder.embedding(input_ids=input_ids, start_pos=decoder_mems.shape[2])
-        decoder_mask = (input_ids != self.eos).float()
+        if self.flash:
+            # Drop the v2 space for 10-token prompts. Keep 9-token prompts and single steps intact.
+            # A fixed -9 slice makes Dynamo specialize the sequence length.
+            input_ids = input_ids[:, input_ids.shape[1] // 10 :]
+        past = decoder_mems.shape[2]
+        x = self.embedding(input_ids=input_ids, start_pos=past)
+        positions = torch.arange(past + input_ids.shape[1], device=x.device)
+        valid = torch.cat([torch.ones_like(decoder_mems[0, :, :, 0], dtype=torch.bool), input_ids != self.pad], dim=1)
+        causal = positions[None, :] <= positions[past:, None]
+        bias = (1 - (causal & valid[:, None, :]).float()).unsqueeze(1) * -10000.0
+        cross_bias = (1 - encoder_mask.float())[:, None, None, :] * -10000.0
+        cross = torch.split(encoder_embeddings, self.hidden_size, dim=-1)
+        present = []
+        for i, layer in enumerate(self.decoder.layers):
+            attn = layer.first_sub_layer
+            z = layer.layer_norm_1(x)
+            key = torch.cat([decoder_mems[2 * i], attn.key_net(z)], dim=1)
+            value = torch.cat([decoder_mems[2 * i + 1], attn.value_net(z)], dim=1)
+            present.extend([key, value])
+            x = x + _attention(attn, z, key, value, bias)
+            x = x + _attention(
+                layer.second_sub_layer, layer.layer_norm_2(x), cross[2 * i], cross[2 * i + 1], cross_bias
+            )
+            x = x + layer.third_sub_layer(layer.layer_norm_3(x))
 
-        decoder_hidden_states, _ = self.decoder.decoder(
-            decoder_states=decoder_embeddings,
-            decoder_mask=decoder_mask,
-            encoder_states=encoder_embeddings,
-            encoder_mask=encoder_mask,
-            decoder_mems_list=decoder_mems,
-            return_mems=True,
-            return_mems_as_list=False,
-        )
+        logits = self.classifier(hidden_states=self.decoder.final_layer_norm(x[:, -1:]))
+        return logits, torch.stack(present)
 
-        logits = self.classifier(hidden_states=decoder_hidden_states[-1, :, -1:])
-
-        return logits, decoder_hidden_states
-
-    def export(self, filename: str | Path) -> None:
-        input_ids, _, encoder_embeddings, encoder_mask, decoder_mems = self.decoder.input_example(2)
-        decoder_mems = torch.rand(
-            (decoder_mems.shape[1], decoder_mems.shape[0], 0, decoder_mems.shape[-1]), device=decoder_mems.device
-        )
+    def export(self, filename: Path) -> None:
+        batch = torch.export.Dim("batch", min=1)
+        history = torch.export.Dim("mems_len", min=0, max=self.max_sequence_length - 1)
+        length = torch.export.Dim.AUTO
+        slots = 2 * len(self.decoder.layers)
         torch.onnx.export(
             self.eval(),
-            (input_ids, encoder_embeddings, encoder_mask, decoder_mems),
+            (
+                torch.ones(2, 10, dtype=torch.long),
+                torch.zeros(2, self.frames_per_second, slots * self.hidden_size),
+                torch.ones(2, self.frames_per_second, dtype=torch.long),
+                torch.zeros(slots, 2, 2, self.hidden_size),
+            ),
             filename,
             input_names=["input_ids", "encoder_embeddings", "encoder_mask", "decoder_mems"],
             output_names=["logits", "decoder_hidden_states"],
-            dynamo=False,
-            dynamic_axes={
-                "input_ids": {0: "batch", 1: "input_len"},
-                "encoder_embeddings": {0: "batch", 1: "encoded_len"},
-                "encoder_mask": {0: "batch", 1: "encoded_len"},
-                "decoder_mems": {1: "batch", 2: "mems_len"},
-            },
-        )
-
-
-class _CanaryDecoderDynamo(torch.nn.Module):
-    def __init__(self, model: nemo_asr.models.EncDecMultiTaskModel):
-        super().__init__()
-        self.decoder = model.transf_decoder
-        self.classifier = model.log_softmax
-        self.eos = model.tokenizer.eos_id
-
-    def decode_with_mems(
-        self,
-        input_ids: torch.Tensor,
-        encoder_embeddings: torch.Tensor,
-        encoder_mask: torch.Tensor,
-        decoder_mems: torch.Tensor,
-    ) -> torch.Tensor:
-        input_ids = input_ids[:, -1:]
-        decoder_embeddings = self.decoder.embedding(input_ids=input_ids, start_pos=decoder_mems.shape[2])
-        decoder_mask = (input_ids != self.eos).float()
-        decoder_hidden_states, _ = self.decoder.decoder(
-            decoder_states=decoder_embeddings,
-            decoder_mask=decoder_mask,
-            encoder_states=encoder_embeddings,
-            encoder_mask=encoder_mask,
-            decoder_mems_list=decoder_mems,
-            return_mems=True,
-            return_mems_as_list=False,
-        )
-        return decoder_hidden_states
-
-    def decode_without_mems(
-        self,
-        input_ids: torch.Tensor,
-        encoder_embeddings: torch.Tensor,
-        encoder_mask: torch.Tensor,
-        decoder_mems: torch.Tensor,
-    ) -> torch.Tensor:
-        decoder_embeddings = self.decoder.embedding(input_ids=input_ids, start_pos=0)
-        decoder_mask = (input_ids != self.eos).float()
-        decoder_hidden_states, _ = self.decoder.decoder(
-            decoder_states=decoder_embeddings,
-            decoder_mask=decoder_mask,
-            encoder_states=encoder_embeddings,
-            encoder_mask=encoder_mask,
-            decoder_mems_list=None,
-            return_mems=True,
-            return_mems_as_list=False,
-        )
-        return decoder_hidden_states
-
-    def forward(
-        self,
-        input_ids: torch.Tensor,
-        encoder_embeddings: torch.Tensor,
-        encoder_mask: torch.Tensor,
-        decoder_mems: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        decoder_hidden_states = torch.cond(
-            decoder_mems.shape[2] > 0,
-            self.decode_with_mems,
-            self.decode_without_mems,
-            (input_ids, encoder_embeddings, encoder_mask, decoder_mems),
-        )
-
-        logits = self.classifier(hidden_states=decoder_hidden_states[-1, :, -1:])
-        return logits, decoder_hidden_states
-
-    def export(self) -> torch.onnx.ONNXProgram:
-        batch = torch.export.Dim("batch", min=1)
-        encoded_len = torch.export.Dim("encoded_len", min=1)
-        input_len = torch.export.Dim("input_len", min=1)
-        mems_len = torch.export.Dim("mems_len", min=0)
-
-        input_ids, _, encoder_embeddings, encoder_mask, decoder_mems = self.decoder.input_example(2)
-        decoder_mems = torch.transpose(decoder_mems, 0, 1)
-
-        return torch.onnx.export(
-            self.eval(),
-            (input_ids, encoder_embeddings, encoder_mask, decoder_mems[:, :, :0]),
-            input_names=["input_ids", "encoder_embeddings", "encoder_mask", "decoder_mems"],
-            output_names=["logits", "decoder_hidden_states"],
-            dynamic_shapes={
-                "input_ids": {0: batch, 1: input_len},
-                "encoder_embeddings": {0: batch, 1: encoded_len},
-                "encoder_mask": {0: batch, 1: encoded_len},
-                "decoder_mems": {1: batch, 2: mems_len},
-            },
-            verify=True,
+            dynamic_shapes=(
+                {0: batch, 1: length},
+                {0: batch, 1: length},
+                {0: batch, 1: length},
+                {1: batch, 2: history},
+            ),
+            dynamo=True,
+            opset_version=20,
+            external_data=False,
         )

@@ -1,6 +1,7 @@
 """Helpers for ONNX."""
 
 from collections.abc import Callable, Sequence
+from inspect import signature
 from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeAlias, TypedDict
 
@@ -74,9 +75,13 @@ class TensorRtOptions:
         """Generate graph-specific shape options for the selected TensorRT providers.
 
         Unspecified profile fields use the current global defaults, or the
-        given 16 kHz waveform range for durations. Explicit provider options
-        take precedence over generated shape options.
+        given 16 kHz waveform range for durations. Transforms may request the
+        profile point (min, opt, max) with a named point parameter.
+        Explicit provider options take precedence over generated shape options.
         """
+        if not set(get_onnx_providers(onnx_options)).intersection(cls.get_provider_names()):
+            return onnx_options
+
         overrides = profile if profile is not None else {}
         dimensions = {
             "min": {**cls.profile_min_shapes, **overrides.get("min", {})},
@@ -100,7 +105,11 @@ class TensorRtOptions:
             for point, duration in (("min", min_ms), ("opt", opt_ms), ("max", max_ms)):
                 dimensions[point]["waveform_len_ms"] = duration
 
-        shapes = {point: transform_shapes(**dims) for point, dims in dimensions.items()}
+        with_point = "point" in signature(transform_shapes).parameters
+        shapes = {
+            point: transform_shapes(point=point, **dims) if with_point else transform_shapes(**dims)
+            for point, dims in dimensions.items()
+        }
         return update_onnx_providers(
             onnx_options,
             default_options={
