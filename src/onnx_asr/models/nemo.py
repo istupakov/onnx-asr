@@ -1,6 +1,6 @@
 """NeMo model implementations."""
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from math import ceil
 from pathlib import Path
 
@@ -208,7 +208,7 @@ class NemoConformerAED(_NemoConformer):
         encoder_mask: npt.NDArray[np.int64],
         /,
         **kwargs: object | None,
-    ) -> Iterator[tuple[Iterable[int], None, Iterable[float], None]]:
+    ) -> Iterator[tuple[list[int], list[int] | None, list[float], list[int] | None]]:
         batch_size = encoder_embeddings.shape[0]
         language = kwargs.get("language") or "en"
         target = kwargs.get("target_language") or language
@@ -216,6 +216,7 @@ class NemoConformerAED(_NemoConformer):
         if isinstance(pnc, bool):
             pnc = "pnc" if pnc else "nopnc"
 
+        timestamps = kwargs.get("need_timestamps") and not self._prefix and target == language
         prompt = [
             *self._prefix,
             self._tokens["<|startofcontext|>"],
@@ -225,13 +226,14 @@ class NemoConformerAED(_NemoConformer):
             self._tokens[f"<|{target}|>"],
             self._tokens[f"<|{pnc or 'pnc'}|>"],
             self._tokens["<|noitn|>"],
-            self._tokens["<|notimestamp|>"],
+            self._tokens["<|timestamp|>" if timestamps else "<|notimestamp|>"],
             self._tokens["<|nodiarize|>"],
         ]
         input_ids = np.tile(np.asarray(prompt, dtype=np.int64), (batch_size, 1))
         decoder_mems = np.empty((self._cache_slots, batch_size, 0, self._hidden_size), dtype=np.float32)
         tokens: list[list[int]] = [[] for _ in range(batch_size)]
         logprobs: list[list[float]] = [[] for _ in range(batch_size)]
+        markers: list[list[tuple[int, int]]] = [[] for _ in range(batch_size)]
         finished = np.zeros(batch_size, dtype=bool)
         for _ in range(self._max_sequence_length - len(prompt)):
             logits, decoder_mems = self._decode(input_ids, encoder_embeddings, encoder_mask, decoder_mems)
@@ -243,11 +245,27 @@ class NemoConformerAED(_NemoConformer):
 
             for i in np.flatnonzero(~finished):
                 token = int(next_ids[i])
-                if not self._vocab[token].startswith("<|"):
+                piece = self._vocab[token]
+                if not piece.startswith("<|"):
                     tokens[i].append(token)
                     logprobs[i].append(float(scores[i, token]))
+                elif timestamps and piece[2:-2].isdecimal():
+                    markers[i].append((len(tokens[i]), int(piece[2:-2])))
             next_ids[finished] = self._eos_token_id
             input_ids = next_ids[:, None]
 
-        for ids, probs in zip(tokens, logprobs, strict=True):
-            yield ids, None, probs, None
+        for ids, probs, offsets in zip(tokens, logprobs, markers, strict=True):
+            starts, ends = self._word_timestamps(offsets, len(ids)) if timestamps else (None, None)
+            yield ids, starts, probs, ends
+
+    @staticmethod
+    def _word_timestamps(markers: list[tuple[int, int]], size: int) -> tuple[list[int], list[int]] | tuple[None, None]:
+        # Flash brackets each word with two frame numbers. Its pieces share the word interval.
+        starts: list[int] = []
+        ends: list[int] = []
+        for (first, start), (last, end) in zip(markers[::2], markers[1::2], strict=False):
+            if first != len(starts) or end < start:
+                return None, None
+            starts.extend([start] * (last - first))
+            ends.extend([end] * (last - first))
+        return (starts, ends) if len(starts) == size else (None, None)
