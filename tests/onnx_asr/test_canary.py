@@ -44,7 +44,7 @@ def make_model(
         "world",
     ]
     if flash:
-        tokens.append("▁")
+        tokens.extend(["▁", "<|timestamp|>", "<|2|>", "<|5|>", "<|8|>"])
     vocab = tmp_path / "vocab.txt"
     vocab.write_text("".join(f"{token} {i}\n" for i, token in enumerate(tokens)), encoding="utf-8")
     files = {"vocab": vocab, "encoder": tmp_path / "encoder.onnx", "decoder": tmp_path / "decoder-model.onnx"}
@@ -57,7 +57,7 @@ def make_model(
 
 
 def step(*ids: int) -> tuple[np.ndarray, np.ndarray]:
-    scores = np.full((len(ids), 1, 15), -100, dtype=np.float32)
+    scores = np.full((len(ids), 1, 19), -100, dtype=np.float32)
     scores[np.arange(len(ids)), 0, ids] = -np.asarray(ids)
     return scores, np.empty((8, len(ids), 1, 64), dtype=np.float32)
 
@@ -70,7 +70,7 @@ def test_canary_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder:
     assert list(model._decoding(*args)) == [([], None, [], None)]
     prefix = [] if flash else [0]
     assert decoder.run.call_args.args[1]["input_ids"].tolist() == [[*prefix, 2, 3, 4, 5, 5, 7, 9, 10, 11]]
-    list(model._decoding(*args, language="de", target_language="en", pnc=False))
+    list(model._decoding(*args, language="de", target_language="en", pnc=False, need_timestamps=True))
     assert decoder.run.call_args.args[1]["input_ids"].tolist() == [[*prefix, 2, 3, 4, 6, 5, 8, 9, 10, 11]]
     decoder.get_inputs.assert_called_once()
 
@@ -145,3 +145,29 @@ def test_canary_legacy_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, d
     encoder, decoder_call = sessions.call_args_list
     assert encoder.kwargs["providers"] == decoder_call.kwargs["providers"] == providers
     assert not decoder_call.kwargs.get("provider_options")
+
+
+def test_flash_word_timestamps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
+    model = make_model(tmp_path, monkeypatch, decoder, flash=True)
+    args = (np.zeros((2, 10, 64), np.float32), np.ones((2, 10), np.int64))
+    decoder.run.side_effect = [
+        step(16, 16),
+        step(12, 13),
+        step(13, 17),
+        step(17, 17),
+        step(1, 12),
+        step(1, 18),
+        step(1, 1),
+    ]
+    assert list(model._decoding(*args, need_timestamps=True)) == [
+        ([12, 13], [2, 2], [-12, -13], [5, 5]),
+        ([13, 12], [2, 5], [-13, -12], [5, 8]),
+    ]
+    assert decoder.run.call_args_list[0].args[1]["input_ids"][0, -2] == 15
+
+
+def test_flash_incomplete_timestamps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
+    model = make_model(tmp_path, monkeypatch, decoder, flash=True)
+    decoder.run.side_effect = [step(16), step(12), step(1)]
+    args = (np.zeros((1, 10, 64), np.float32), np.ones((1, 10), np.int64))
+    assert list(model._decoding(*args, need_timestamps=True)) == [([12], None, [-12], None)]
