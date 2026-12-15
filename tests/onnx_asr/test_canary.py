@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from onnx_asr.models.ctc_alignment import align_tokens
 from onnx_asr.models.nemo import NemoConformerAED
 from onnx_asr.onnx import OnnxSessionOptions
 
@@ -24,6 +25,7 @@ def make_model(
     decoder: Mock,
     *,
     flash: bool,
+    alignment: Mock | None = None,
     options: OnnxSessionOptions | None = None,
     layers: int | None = None,
 ) -> NemoConformerAED:
@@ -52,7 +54,11 @@ def make_model(
         files["config"] = tmp_path / "config.json"
         files["config"].write_text(json.dumps({"decoder_layers": layers, "decoder_hidden_size": 64}), encoding="utf-8")
     if options is None:
-        monkeypatch.setattr("onnx_asr.models.nemo.create_onnx_session", Mock(side_effect=[Mock(), decoder]))
+        sessions = [Mock(), decoder]
+        if alignment is not None:
+            files["alignment"] = tmp_path / "alignment-model.onnx"
+            sessions.append(alignment)
+        monkeypatch.setattr("onnx_asr.models.nemo.create_onnx_session", Mock(side_effect=sessions))
     return NemoConformerAED(files, Mock(), options or {})
 
 
@@ -145,6 +151,47 @@ def test_canary_legacy_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, d
     encoder, decoder_call = sessions.call_args_list
     assert encoder.kwargs["providers"] == decoder_call.kwargs["providers"] == providers
     assert not decoder_call.kwargs.get("provider_options")
+
+
+def test_ctc_alignment() -> None:
+    scores = np.eye(3, dtype=np.float32)[[0, 1, 1, 0, 1, 2, 0]]
+    assert align_tokens(scores, [1, 1, 2], 0) == ([1, 4, 5], [3, 5, 6])
+    assert align_tokens(scores[:2], [1, 1], 0) == (None, None)
+    assert align_tokens(scores[:0], [], 0) == ([], [])
+
+
+@pytest.mark.parametrize(("timestamps", "target"), [(True, "en"), (True, "de"), (False, "en")])
+def test_canary_alignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock, timestamps: bool, target: str
+) -> None:
+    alignment = Mock()
+    model = make_model(tmp_path, monkeypatch, decoder, flash=False, alignment=alignment)
+    features = np.zeros((2, 128, 24), np.float32)
+    lengths = np.array([24, 16], np.int64)
+    preprocessor = Mock(return_value=(features, lengths))
+    monkeypatch.setattr(model, "_preprocessor", preprocessor)
+    encoder = Mock()
+    encoder.run.return_value = np.zeros((2, 3, 64), np.float32), np.array([[1, 1, 1], [1, 1, 0]], np.int64)
+    monkeypatch.setattr(model, "_encoder", encoder)
+    decoder.run.side_effect = [step(12, 12), step(1, 1)]
+    scores = np.zeros((2, 3, 15), np.float32)
+    scores[:, :, 12] = [0, 1, 10]
+    scores[:, 0, 14] = 1
+    alignment.run.return_value = [scores]
+    results = list(
+        model.recognize_batch(
+            np.zeros((2, 3840), np.float32), lengths * 160, need_timestamps=timestamps, target_language=target
+        )
+    )
+    preprocessor.assert_called_once()
+    assert [r.text for r in results] == ["hello", "hello"]
+    if timestamps and target == "en":
+        alignment.run.assert_called_once_with(["logprobs"], {"audio_signal": features, "length": lengths})
+        assert [r.timestamps for r in results] == [[0.08], [0.08]]
+        assert [r.end_timestamps for r in results] == [[0.24], [0.16]]
+    else:
+        alignment.run.assert_not_called()
+        assert all(r.timestamps is None and r.end_timestamps is None for r in results)
 
 
 def test_flash_word_timestamps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:

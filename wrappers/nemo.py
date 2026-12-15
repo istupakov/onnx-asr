@@ -3,11 +3,13 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal, cast
 
 import nemo.collections.asr as nemo_asr
 import numpy as np
 import numpy.typing as npt
+import onnx
 import torch
 from nemo.utils.nemo_logging import Logger
 
@@ -63,6 +65,8 @@ class NemoASR:
             _CanaryEncoder(self.model).export(path / "encoder-model.onnx")
             decoder = _CanaryDecoder(self.model)
             decoder.export(path / "decoder-model.onnx")
+            if self.model.timestamps_asr_model is not None:
+                _export_alignment(self.model.timestamps_asr_model, path / "alignment-model.onnx")
             hop = round(cfg.preprocessor.window_stride * cfg.sample_rate)
             config = {
                 "model_type": "nemo-conformer-aed",
@@ -123,6 +127,18 @@ class MarbleNetVad(torch.nn.Module):
         )
         with (path / "config.json").open("w") as f:
             json.dump({"model_type": "nemo-marblenet-vad"}, f, indent=4)
+
+
+def _export_alignment(model: nemo_asr.models.ASRModel, filename: Path) -> None:
+    # Consolidate NeMo's external weights into one file for the model resolver.
+    with TemporaryDirectory(dir=filename.parent) as temp:
+        graph = Path(temp) / "native.onnx"
+        model.cpu().eval().export(str(graph), onnx_opset_version=20)
+        data = filename.with_suffix(".onnx.data")
+        output = Path(temp) / filename.name
+        onnx.save_model(onnx.load(graph), output, save_as_external_data=True, location=data.name, size_threshold=1024)
+        output.with_suffix(".onnx.data").replace(data)
+        output.replace(filename)
 
 
 class _CanaryEncoder(torch.nn.Module):

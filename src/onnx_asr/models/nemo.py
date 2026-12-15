@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
+from onnx_asr.asr import TimestampedResult, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
+from onnx_asr.models.ctc_alignment import align_tokens
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
@@ -139,6 +140,11 @@ class NemoConformerAED(_NemoConformer):
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
         self._decoder = create_onnx_session(model_files["decoder"], onnx_options, transform_shapes=self._decoder_shapes)
 
+        self._alignment = (
+            create_onnx_session(model_files["alignment"], onnx_options, transform_shapes=self._encoder_shapes)
+            if "alignment" in model_files
+            else None
+        )
         self._tokens = {token: id for id, token in self._vocab.items()}
         self._eos_token_id = self._tokens["<|endoftext|>"]
         # Flash has a separate space token per tokenizer. Only v2 prefixes the prompt with a space.
@@ -269,3 +275,23 @@ class NemoConformerAED(_NemoConformer):
             starts.extend([start] * (last - first))
             ends.extend([end] * (last - first))
         return (starts, ends) if len(starts) == size else (None, None)
+
+    def recognize_batch(
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
+    ) -> Iterator[TimestampedResult]:
+        """Align transcriptions against the same features used by the AED encoder."""
+        language = kwargs.get("language") or "en"
+        target = kwargs.get("target_language") or language
+        if self._alignment is None or not kwargs.get("need_timestamps") or target != language:
+            yield from super().recognize_batch(waveforms, waveforms_len, **kwargs)
+            return
+
+        self._check_audio_duration(waveforms_len)
+        features, lengths = self._preprocessor(waveforms, waveforms_len)
+        embeddings, mask = self._encode(features, lengths, **kwargs)
+        decoded = self._decoding(embeddings, mask, **kwargs)
+        (scores,) = self._alignment.run(["logprobs"], {"audio_signal": features, "length": lengths})
+        assert is_float32_array(scores)
+        for (ids, _, probs, _), frames, length in zip(decoded, scores, mask.sum(axis=1), strict=True):
+            starts, ends = align_tokens(frames[:length], ids, scores.shape[-1] - 1)
+            yield self._decode_tokens(ids, starts, probs, ends)
