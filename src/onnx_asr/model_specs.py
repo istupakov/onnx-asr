@@ -41,6 +41,7 @@ AsrNames = Literal[
     "nemo-parakeet-tdt-0.6b-v2",
     "nemo-parakeet-tdt-0.6b-v3",
     "nemo-canary-1b-v2",
+    "nemo-canary-1b-v2-timestamps",
     "oruk/orukeet",
     "alphacep/vosk-model-ru",
     "alphacep/vosk-model-small-ru",
@@ -189,9 +190,9 @@ _NEMO_TRANSDUCER_FILES = _file_patterns(
 def _nemo_specs() -> dict[str, ModelSpec[AsrTypes]]:
     ctc = ModelSpec(NemoConformerCtc, _CTC_FILES)
     rnnt = ModelSpec(NemoConformerRnnt, _NEMO_TRANSDUCER_FILES)
-    aed = ModelSpec(
-        NemoConformerAED, _file_patterns({"encoder": "encoder-model", "decoder": "decoder-model"}, vocab="vocab.txt")
-    )
+    aed_files = {"encoder": "encoder-model", "decoder": "decoder-model"}
+    aed = ModelSpec(NemoConformerAED, _file_patterns(aed_files, vocab="vocab.txt"))
+    canary = replace(aed, repo_id="istupakov/canary-1b-v2-onnx")
     tdt = ModelSpec(NemoConformerTdt, _NEMO_TRANSDUCER_FILES)
 
     return {
@@ -201,7 +202,10 @@ def _nemo_specs() -> dict[str, ModelSpec[AsrTypes]]:
         "nemo-parakeet-rnnt-0.6b": replace(rnnt, repo_id="istupakov/parakeet-rnnt-0.6b-onnx"),
         "nemo-parakeet-tdt-0.6b-v2": replace(tdt, repo_id="istupakov/parakeet-tdt-0.6b-v2-onnx"),
         "nemo-parakeet-tdt-0.6b-v3": replace(tdt, repo_id="istupakov/parakeet-tdt-0.6b-v3-onnx"),
-        "nemo-canary-1b-v2": replace(aed, repo_id="istupakov/canary-1b-v2-onnx"),
+        "nemo-canary-1b-v2": canary,
+        "nemo-canary-1b-v2-timestamps": replace(
+            canary, file_patterns=_file_patterns({**aed_files, "alignment": "alignment-model"}, vocab="vocab.txt")
+        ),
         "nemo-conformer-ctc": ctc,
         "nemo-conformer-rnnt": rnnt,
         "nemo-conformer-tdt": tdt,
