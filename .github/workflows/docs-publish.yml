@@ -1,4 +1,4 @@
-# This workflow will deploying Docs to GitHub Pages
+# Deploy documentation to GitHub Pages
 name: Deploy Docs to Pages
 
 on:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: "pages"
+  group: github-pages
   cancel-in-progress: false
 
 jobs:

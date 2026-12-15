@@ -1,11 +1,15 @@
-# This workflow will upload a Python Package to PyPI when a release is created
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python#publishing-to-package-registries
-
+# Publish the Python package to PyPI when a release is created
 name: Upload Python Package
 
 on:
   release:
     types: [published]
+
+permissions: {}
+
+concurrency:
+  group: pypi
+  cancel-in-progress: false
 
 jobs:
   pypi-publish:
