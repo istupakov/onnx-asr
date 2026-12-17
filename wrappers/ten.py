@@ -81,7 +81,6 @@ class TenVad:
         model.graph.input.insert(0, helper.make_tensor_value_info("features", TensorProto.FLOAT, ["batch", 40]))
         model.graph.input.insert(1, helper.make_tensor_value_info("context", TensorProto.FLOAT, ["batch", 2, 41]))
         model.graph.output.append(helper.make_tensor_value_info("context_out", TensorProto.FLOAT, ["batch", 2, 41]))
-        onnx.checker.check_model(model)
         onnx.save(model, path / "model.onnx")
-        with (path / "config.json").open("w") as f:
-            json.dump({"model_type": "ten-vad"}, f, indent=4)
+        onnx.checker.check_model(str(path / "model.onnx"), full_check=True)
+        (path / "config.json").write_text(json.dumps({"model_type": "ten-vad"}, indent=4), encoding="utf-8")

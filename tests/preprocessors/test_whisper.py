@@ -27,7 +27,7 @@ def n_mels(request: pytest.FixtureRequest) -> Literal[80, 128]:
 
 @pytest.fixture(scope="module")
 def feature_extractor(n_mels: Literal[80, 128]) -> WhisperFeatureExtractor:
-    return WhisperFeatureExtractor(feature_size=n_mels, sampling_rate=whisper.sample_rate)
+    return WhisperFeatureExtractor(feature_size=n_mels, sampling_rate=whisper.sample_rate)  # type: ignore[no-untyped-call, unused-ignore]
 
 
 def preprocessor_torch(

@@ -1,8 +1,10 @@
 """Wrapper for FireRed VAD export."""
+# mypy: allow-subclassing-any, allow-untyped-decorators
 
 import json
 from pathlib import Path
 
+import onnx
 import torch
 from fireredvad.core.audio_feat import CMVN
 from fireredvad.core.detect_model import DetectModel
@@ -10,6 +12,9 @@ from fireredvad.core.detect_model import DetectModel
 
 class FireRedVad(torch.nn.Module):
     """Export offline VAD with CMVN and per-recording padding masks."""
+
+    means: torch.Tensor
+    inverse_std: torch.Tensor
 
     def __init__(self, path: str | Path):
         """Load the original VAD checkpoint and normalization statistics."""
@@ -49,5 +54,5 @@ class FireRedVad(torch.nn.Module):
             opset_version=17,
             dynamo=False,
         )
-        with (path / "config.json").open("w") as f:
-            json.dump({"model_type": "firered-vad"}, f, indent=4)
+        onnx.checker.check_model(str(path / "model.onnx"), full_check=True)
+        (path / "config.json").write_text(json.dumps({"model_type": "firered-vad"}, indent=4), encoding="utf-8")

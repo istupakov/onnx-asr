@@ -1,0 +1,69 @@
+"""Convert NeMo and GigaAM to INT8 or mixed FP16, and Whisper ORT to mixed FP16."""
+
+import argparse
+import json
+from pathlib import Path
+
+import onnx
+
+from wrappers.precision import convert_fp16, convert_int8
+
+
+def _sources(directory: Path, kind: str) -> list[Path]:
+    if kind == "whisper-ort":
+        return sorted(directory.glob("whisper-*_beamsearch.onnx"))
+    if kind.startswith("gigaam"):
+        return sorted(
+            p for p in directory.glob("*.onnx") if p.stem.startswith(("v4_", "multilingual_v2_")) and "." not in p.stem
+        )
+    if kind == "nemo-conformer-aed":
+        return [
+            directory / "encoder-model.onnx",
+            directory / "decoder-model.onnx",
+            *directory.glob("alignment-model.onnx"),
+        ]
+    ctc = directory / "model.onnx"
+    rnnt = [directory / "encoder-model.onnx", directory / "decoder_joint-model.onnx"]
+    if kind == "nemo-conformer-ctc":
+        return [ctc]
+    if kind in ("nemo-conformer-rnnt", "nemo-conformer-tdt"):
+        return rnnt
+    if kind == "nemo-conformer":
+        return ([ctc] if ctc.is_file() else []) + (rnnt if rnnt[0].is_file() else [])
+    return []
+
+
+def main() -> None:
+    """Convert all FP32 graphs in one ASR export directory."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("precision", choices=("int8", "fp16"))
+    args = parser.parse_args()
+    directory = args.directory
+    config = directory / "config.json"
+    if not config.is_file():
+        parser.error(f"Missing {config}")
+    kind = json.loads(config.read_text(encoding="utf-8"))["model_type"]
+    if kind == "whisper-ort" and args.precision == "int8":
+        parser.error(
+            "Export Whisper INT8 from the checkpoint with python -m wrappers.whisper_onnx CHECKPOINT DIRECTORY --int8"
+        )
+    sources = _sources(directory, kind)
+    if not sources:
+        parser.error("No supported FP32 graphs found")
+    for source in sources:
+        if not source.is_file():
+            parser.error(f"Missing FP32 graph {source}")
+    for source in sources:
+        target = source.with_suffix(f".{args.precision}.onnx")
+        if target.exists() and source.samefile(target):
+            parser.error("The converted graph must not overwrite the FP32 source")
+        if args.precision == "fp16":
+            convert_fp16(source, target, kind=kind)
+        else:
+            convert_int8(source, target, kind=kind)
+        onnx.checker.check_model(str(target), full_check=True)
+
+
+if __name__ == "__main__":
+    main()

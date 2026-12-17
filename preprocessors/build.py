@@ -11,7 +11,7 @@ from preprocessors import gigaam, kaldi, nemo, resample, ten, whisper
 
 def save_onnx(function: onnxscript.OnnxFunction[..., Any], filename: Path, version: str) -> None:
     """Optimize and save an ONNX graph with package metadata."""
-    model = onnxscript.ir.from_proto(function.to_model_proto())
+    model = onnxscript.ir.from_proto(function.to_model_proto())  # type: ignore[no-untyped-call]
 
     # Leave large Fourier and resampling kernels for ONNX Runtime to fold at session creation.
     size_limit = 32 * 1024

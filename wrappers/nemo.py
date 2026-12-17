@@ -1,9 +1,10 @@
 """Wrapper for NeMo models."""
+# mypy: allow-subclassing-any, allow-untyped-decorators
+# ruff: noqa: ANN401
 
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any, Literal, cast
 
 import nemo.collections.asr as nemo_asr
@@ -14,6 +15,7 @@ import torch
 from nemo.utils.nemo_logging import Logger
 
 from onnx_asr.asr import TimestampedResult
+from wrappers.canary_onnx import export_canary_decoder
 
 
 class NemoASR:
@@ -24,12 +26,30 @@ class NemoASR:
         self.logger = Logger()
         self.logger.setLevel(Logger.ERROR)
         self.device = device
-        self.model: Any = nemo_asr.models.ASRModel.from_pretrained(model_name=model_name).to(self.device)
+        cls = nemo_asr.models.ASRModel
+        self.model: Any = (
+            cls.restore_from(model_name, map_location=device)
+            if Path(model_name).is_file()
+            else cls.from_pretrained(model_name=model_name, map_location=device)
+        )
+        self.multitask = isinstance(self.model, nemo_asr.models.EncDecMultiTaskModel)
+        self.decoder_type = decoder_type
         if decoder_type:
-            self.model.change_decoding_strategy({"strategy": "greedy_batch"}, decoder_type=decoder_type)
-        elif not isinstance(self.model, nemo_asr.models.EncDecMultiTaskModel):
-            self.model.change_decoding_strategy({"strategy": "greedy_batch"})
+            self.model.change_decoding_strategy(decoder_type=decoder_type)
         self.model.eval()
+
+    def decoding(self) -> dict[str, Any]:
+        """Return the active checkpoint decoding settings."""
+        cfg = self.model.ctc_decoding.cfg if self.decoder_type == "ctc" else self.model.cfg.decoding
+        result = {"strategy": cfg.strategy}
+        if cfg.strategy == "beam":
+            result["beam_size"] = cfg.beam.beam_size
+        return result
+
+    def greedy_batch(self) -> None:
+        """Switch a CTC or transducer model to batched greedy decoding."""
+        options = {"decoder_type": self.decoder_type} if self.decoder_type else {}
+        self.model.change_decoding_strategy({"strategy": "greedy_batch"}, **options)
 
     @staticmethod
     def _get_sample_rate() -> Literal[8_000, 16_000]:
@@ -45,45 +65,37 @@ class NemoASR:
         if pnc is not None:
             pnc = "yes" if pnc is True or pnc == "pnc" else "no"
 
-        for waveform, waveform_len in zip(waveforms, waveforms_len, strict=True):
-            if isinstance(self.model, nemo_asr.models.EncDecMultiTaskModel):
-                hypot = self.model.transcribe(
-                    waveform[:waveform_len], verbose=False, source_lang=language, target_lang=target_language, pnc=pnc
-                )
-            else:
-                hypot = self.model.transcribe(waveform[:waveform_len], verbose=False)
-            yield TimestampedResult(hypot[0].text)
+        audio = [x[:length] for x, length in zip(waveforms, waveforms_len, strict=True)]
+        prompt = {"source_lang": language, "target_lang": target_language, "pnc": pnc} if self.multitask else {}
+        results = self.model.transcribe(audio=audio, batch_size=len(audio), verbose=False, **prompt)
+        for result in results:
+            yield TimestampedResult(result if isinstance(result, str) else result.text)
+
+    @property
+    def max_audio_samples(self) -> int:
+        """Largest waveform that fits the encoder's positional embeddings."""
+        frames = self.model.encoder.pos_emb_max_len * self.model.encoder.subsampling_factor
+        return int(frames * self.model.preprocessor.hop_length) - 1
 
     def export(self, path: str | Path) -> None:
         """Export model to ONNX."""
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
-        cfg = self.model.cfg
-        vocab = self.model.tokenizer.vocab
-        if isinstance(self.model, nemo_asr.models.EncDecMultiTaskModel):
-            self.model.to("cpu")
-            _CanaryEncoder(self.model).export(path / "encoder-model.onnx")
-            decoder = _CanaryDecoder(self.model)
-            decoder.export(path / "decoder-model.onnx")
-            if self.model.timestamps_asr_model is not None:
-                _export_alignment(self.model.timestamps_asr_model, path / "alignment-model.onnx")
-            hop = round(cfg.preprocessor.window_stride * cfg.sample_rate)
-            config = {
-                "model_type": "nemo-conformer-aed",
-                "max_audio_samples": cfg.encoder.pos_emb_max_len * cfg.encoder.subsampling_factor * hop - 1,
-                "max_sequence_length": decoder.max_sequence_length,
-                "decoder_layers": len(decoder.decoder.layers),
-                "decoder_hidden_size": decoder.hidden_size,
-            }
+        model = self.model.cpu().float().eval()
+        self.device = "cpu"
+        vocab = model.tokenizer.vocab
+        if self.multitask:
+            _export_encoder(_CanaryEncoder(model), path / "encoder-model.onnx", ["encoder_embeddings", "encoder_mask"])
+            config = export_canary_decoder(model, path)
         else:
-            self.model.export(str(path / "model.onnx"))
-            config = {"model_type": "nemo-conformer"}
+            config = _export_conformer(model, path, self.decoder_type)
             vocab = [*vocab, "<blk>"]
 
-        with (path / "config.json").open("w") as f:
-            json.dump({**config, "features_size": cfg.preprocessor.features}, f, indent=4)
+        config["features_size"] = model.cfg.preprocessor.features
+        config["max_audio_samples"] = self.max_audio_samples
+        (path / "config.json").write_text(json.dumps(config, indent=4), encoding="utf-8")
 
-        with (path / "vocab.txt").open("wt") as f:
+        with (path / "vocab.txt").open("w", encoding="utf-8") as f:
             for i, token in enumerate(vocab):
                 f.write(f"{token} {i}\n")
 
@@ -125,20 +137,21 @@ class MarbleNetVad(torch.nn.Module):
             opset_version=17,
             dynamo=False,
         )
-        with (path / "config.json").open("w") as f:
-            json.dump({"model_type": "nemo-marblenet-vad"}, f, indent=4)
+        onnx.checker.check_model(str(path / "model.onnx"), full_check=True)
+        (path / "config.json").write_text(json.dumps({"model_type": "nemo-marblenet-vad"}, indent=4), encoding="utf-8")
 
 
-def _export_alignment(model: nemo_asr.models.ASRModel, filename: Path) -> None:
-    # Consolidate NeMo's external weights into one file for the model resolver.
-    with TemporaryDirectory(dir=filename.parent) as temp:
-        graph = Path(temp) / "native.onnx"
-        model.cpu().eval().export(str(graph), onnx_opset_version=20)
-        data = filename.with_suffix(".onnx.data")
-        output = Path(temp) / filename.name
-        onnx.save_model(onnx.load(graph), output, save_as_external_data=True, location=data.name, size_threshold=1024)
-        output.with_suffix(".onnx.data").replace(data)
-        output.replace(filename)
+class _Encoder(torch.nn.Module):
+    def __init__(self, model: Any, *, ctc: bool):
+        super().__init__()
+        self.encoder = model.encoder
+        self.decoder = getattr(model, "ctc_decoder", model.decoder) if ctc else None
+
+    def forward(self, audio_signal: torch.Tensor, length: torch.Tensor) -> Any:
+        encoded, lengths = self.encoder(audio_signal=audio_signal, length=length)
+        if self.decoder is not None:
+            return self.decoder(encoder_output=encoded)
+        return encoded, lengths.long()
 
 
 class _CanaryEncoder(torch.nn.Module):
@@ -159,20 +172,43 @@ class _CanaryEncoder(torch.nn.Module):
         # Pack cross-attention keys and values into the existing batch-first output.
         return torch.cat([proj(x) for proj in self.cross_kv], dim=-1), mask.long()
 
-    def export(self, filename: Path) -> None:
-        batch = torch.export.Dim("batch", min=1)
-        program = torch.onnx.export(
-            self.eval(),
-            self.encoder.input_example(2),
-            input_names=["audio_signal", "length"],
-            output_names=["encoder_embeddings", "encoder_mask"],
-            dynamic_shapes=({0: batch, 2: torch.export.Dim("seq_len", min=9)}, {0: batch}),
-            dynamo=True,
-            opset_version=20,
-        )
-        program = cast(torch.onnx.ONNXProgram, program)
-        _remove_repeated_relu_masks(program.model.graph)
-        program.save(filename)
+
+def _export_encoder(module: _Encoder | _CanaryEncoder, path: Path, outputs: list[str]) -> None:
+    batch = torch.export.Dim("batch", min=1)
+    program = torch.onnx.export(
+        module.eval(),
+        module.encoder.input_example(2),
+        input_names=["audio_signal", "length"],
+        output_names=outputs,
+        dynamic_shapes=({0: batch, 2: torch.export.Dim("frames", min=9)}, {0: batch}),
+        dynamo=True,
+        opset_version=20,
+    )
+    assert program is not None
+    _remove_repeated_relu_masks(program.model.graph)
+    program.model.ir_version = 10
+    program.save(path)
+    onnx.checker.check_model(str(path), full_check=True)
+
+
+def _export_conformer(model: Any, path: Path, decoder_type: str | None) -> dict[str, Any]:
+    transducer = hasattr(model, "joint") and decoder_type != "ctc"
+    ctc = not transducer or (hasattr(model, "ctc_decoder") and decoder_type is None)
+    config = {"subsampling_factor": model.encoder.subsampling_factor}
+    if ctc:
+        _export_encoder(_Encoder(model, ctc=True), path / "model.onnx", ["logprobs"])
+    if transducer:
+        _export_encoder(_Encoder(model, ctc=False), path / "encoder-model.onnx", ["outputs", "encoded_lengths"])
+        decoder = path / "decoder_joint-model.onnx"
+        model.decoder_joint.export(str(decoder), onnx_opset_version=20)
+        onnx.checker.check_model(str(decoder), full_check=True)
+        decoding = model.cfg.decoding
+        kind = "tdt" if decoding.get("model_type") == "tdt" else "rnnt"
+        config["max_tokens_per_step"] = decoding.get("greedy", {}).get("max_symbols") or 10
+        config["model_type"] = "nemo-conformer" if ctc else f"nemo-conformer-{kind}"
+    else:
+        config["model_type"] = "nemo-conformer-ctc"
+    return config
 
 
 def _remove_repeated_relu_masks(graph: Any) -> None:
@@ -190,87 +226,3 @@ def _remove_repeated_relu_masks(graph: Any) -> None:
             relu.replace_input_with(0, before.inputs[0])
             if not before.outputs[0].uses():
                 graph.remove(before)
-
-
-def _attention(attn: Any, x: torch.Tensor, key: torch.Tensor, value: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
-    q = attn.transpose_for_scores(attn.query_net(x)) / attn.attn_scale
-    k = attn.transpose_for_scores(key) / attn.attn_scale
-    v = attn.transpose_for_scores(value)
-    weights = torch.softmax(q @ k.transpose(-1, -2) + bias, dim=-1)
-    return cast(torch.Tensor, attn.out_projection((weights @ v).transpose(1, 2).reshape(x.shape)))
-
-
-class _CanaryDecoder(torch.nn.Module):
-    def __init__(self, model: nemo_asr.models.EncDecMultiTaskModel):
-        super().__init__()
-        self.embedding = model.transf_decoder.embedding
-        self.decoder = model.transf_decoder.decoder
-        self.classifier = model.log_softmax
-        self.pad = model.tokenizer.pad_id
-        self.flash = model.cfg.tokenizer.type == "agg"
-        cfg = model.cfg
-        self.hidden_size = cfg.transf_decoder.config_dict.hidden_size
-        self.max_sequence_length = cfg.transf_decoder.config_dict.max_sequence_length
-        self.frames_per_second = round(1 / cfg.preprocessor.window_stride) // cfg.encoder.subsampling_factor
-
-    def forward(
-        self,
-        input_ids: torch.Tensor,
-        encoder_embeddings: torch.Tensor,
-        encoder_mask: torch.Tensor,
-        decoder_mems: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        if self.flash:
-            # Drop the v2 space for 10-token prompts. Keep 9-token prompts and single steps intact.
-            # A fixed -9 slice makes Dynamo specialize the sequence length.
-            input_ids = input_ids[:, input_ids.shape[1] // 10 :]
-        past = decoder_mems.shape[2]
-        x = self.embedding(input_ids=input_ids, start_pos=past)
-        positions = torch.arange(past + input_ids.shape[1], device=x.device)
-        valid = torch.cat([torch.ones_like(decoder_mems[0, :, :, 0], dtype=torch.bool), input_ids != self.pad], dim=1)
-        causal = positions[None, :] <= positions[past:, None]
-        bias = (1 - (causal & valid[:, None, :]).float()).unsqueeze(1) * -10000.0
-        cross_bias = (1 - encoder_mask.float())[:, None, None, :] * -10000.0
-        cross = torch.split(encoder_embeddings, self.hidden_size, dim=-1)
-        present = []
-        for i, layer in enumerate(self.decoder.layers):
-            attn = layer.first_sub_layer
-            z = layer.layer_norm_1(x)
-            key = torch.cat([decoder_mems[2 * i], attn.key_net(z)], dim=1)
-            value = torch.cat([decoder_mems[2 * i + 1], attn.value_net(z)], dim=1)
-            present.extend([key, value])
-            x = x + _attention(attn, z, key, value, bias)
-            x = x + _attention(
-                layer.second_sub_layer, layer.layer_norm_2(x), cross[2 * i], cross[2 * i + 1], cross_bias
-            )
-            x = x + layer.third_sub_layer(layer.layer_norm_3(x))
-
-        logits = self.classifier(hidden_states=self.decoder.final_layer_norm(x[:, -1:]))
-        return logits, torch.stack(present)
-
-    def export(self, filename: Path) -> None:
-        batch = torch.export.Dim("batch", min=1)
-        history = torch.export.Dim("mems_len", min=0, max=self.max_sequence_length - 1)
-        length = torch.export.Dim.AUTO
-        slots = 2 * len(self.decoder.layers)
-        torch.onnx.export(
-            self.eval(),
-            (
-                torch.ones(2, 10, dtype=torch.long),
-                torch.zeros(2, self.frames_per_second, slots * self.hidden_size),
-                torch.ones(2, self.frames_per_second, dtype=torch.long),
-                torch.zeros(slots, 2, 2, self.hidden_size),
-            ),
-            filename,
-            input_names=["input_ids", "encoder_embeddings", "encoder_mask", "decoder_mems"],
-            output_names=["logits", "decoder_hidden_states"],
-            dynamic_shapes=(
-                {0: batch, 1: length},
-                {0: batch, 1: length},
-                {0: batch, 1: length},
-                {1: batch, 2: history},
-            ),
-            dynamo=True,
-            opset_version=20,
-            external_data=False,
-        )
