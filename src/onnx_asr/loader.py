@@ -33,6 +33,7 @@ def load_model(
     provider_options: Sequence[dict[Any, Any]] | None = None,
     tensorrt_profile: TensorRtProfile | None = None,
     asr_config: OnnxSessionOptions | None = None,
+    decoder_config: OnnxSessionOptions | None = None,
     preprocessor_config: PreprocessorRuntimeConfig | None = None,
     resampler_config: OnnxSessionOptions | None = None,
     cpu_preprocessing: bool | None = None,
@@ -59,6 +60,7 @@ def load_model(
         tensorrt_profile: TensorRT shape overrides for this load. A profile in a component's
             session options takes precedence.
         asr_config: Session options for the ASR model only, replacing the default model session options.
+        decoder_config: ONNX Runtime session options for decoding. Omit to use the ASR model settings.
         preprocessor_config: Preprocessor ONNX options and runtime settings.
         resampler_config: ONNX options for resampling.
         cpu_preprocessing: Deprecated and ignored, use `preprocessor_config` and `resampler_config` instead.
@@ -88,7 +90,7 @@ def load_model(
         resampler_config=resampler_config,
     )
     resolver = create_asr_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
-    return manager.create_asr(resolver, quantization=quantization, config=asr_config)
+    return manager.create_asr(resolver, quantization=quantization, config=asr_config, decoder_config=decoder_config)
 
 
 def load_vad(

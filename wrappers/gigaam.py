@@ -15,6 +15,7 @@ import torch
 
 from onnx_asr.asr import TimestampedResult
 from wrappers.gigaam_onnx import optimize_encoder
+from wrappers.transducer import transducer_config
 
 
 class GigaamASR:
@@ -89,6 +90,19 @@ class GigaamASR:
                 if "." not in filename.stem:
                     onnx.checker.check_model(str(filename), full_check=True)
 
+        self._export_config(path)
+        for name, decoding in self.decodings.items():
+            suffix = "" if name in ("default", "raw") else f"_{name}"
+            with (path / f"{cfg.model_name}{suffix}_vocab.txt").open("w", encoding="utf-8") as f:
+                tokenizer = decoding.tokenizer
+                for i in range(len(tokenizer)):
+                    token = tokenizer.id_to_str(i).replace(" ", "\u2581")
+                    f.write(f"{token} {i}\n")
+                f.write(f"<blk> {decoding.blank_id}\n")
+
+    def _export_config(self, path: Path) -> None:
+        model = self.model
+        cfg = model.cfg
         config = {
             "model_type": f"gigaam-{cfg.model_name.replace('_', '-')}",
             "version": cfg.model_name.split("_", 1)[0],
@@ -96,6 +110,10 @@ class GigaamASR:
             "features_size": cfg.preprocessor.features,
             "subsampling_factor": model.encoder.subsampling_factor,
         }
+        if cfg.model_name.endswith("rnnt"):
+            config.update(
+                transducer_config(path / f"{cfg.model_name}_decoder.onnx", path / f"{cfg.model_name}_joint.onnx")
+            )
         decoding = next(iter(self.decodings.values()))
         if hasattr(decoding, "max_symbols"):
             config["max_tokens_per_step"] = decoding.max_symbols
@@ -107,15 +125,6 @@ class GigaamASR:
                 default_language=model.default_language or language_embedding.default,
             )
         (path / "config.json").write_text(json.dumps(config, indent=4), encoding="utf-8")
-
-        for name, decoding in self.decodings.items():
-            suffix = "" if name in ("default", "raw") else f"_{name}"
-            with (path / f"{cfg.model_name}{suffix}_vocab.txt").open("w", encoding="utf-8") as f:
-                tokenizer = decoding.tokenizer
-                for i in range(len(tokenizer)):
-                    token = tokenizer.id_to_str(i).replace(" ", "\u2581")
-                    f.write(f"{token} {i}\n")
-                f.write(f"<blk> {decoding.blank_id}\n")
 
 
 class _GigaamRnntEncoder(torch.nn.Module):

@@ -250,3 +250,20 @@ def test_whisper_generation_limit_repeats_last_timestamp() -> None:
     weights = np.array([[[1, 1, 0, 0]]], dtype=np.float32)
     batch = _DecodedBatch(np.array([[1, 1, 1]]), attention=[weights, 1 - weights])
     assert next(asr._decode_batch(batch, np.array([1280], dtype=np.int64))).timestamps == [0, 0.04, 0.04]
+
+
+def test_whisper_hf_decoder_device(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = {key: tmp_path / key for key in ("vocab", "added_tokens", "encoder", "decoder")}
+    files["vocab"].write_text('{"<|startoftranscript|>": 0, "<|endoftext|>": 1}', encoding="utf-8")
+    files["added_tokens"].write_text('{"<|transcribe|>": 2, "<|notimestamps|>": 3}', encoding="utf-8")
+    sessions = Mock(side_effect=[Mock(), Mock()])
+    device = Mock(return_value=("cpu", 0))
+    monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", sessions)
+    monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", device)
+    model = WhisperHf(
+        files, Mock(), {"providers": ["CUDAExecutionProvider"]}, decoder_config={"providers": ["CPUExecutionProvider"]}
+    )
+    encoder, decoder = sessions.call_args_list
+    assert encoder.args[1]["providers"] == ["CUDAExecutionProvider"]
+    assert decoder.args[1]["providers"] == ["CPUExecutionProvider"]
+    device.assert_called_once_with(model._decoder)

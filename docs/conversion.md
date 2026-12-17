@@ -10,7 +10,10 @@ Parakeet TDT 0.6B v3.
     "max_audio_samples": 6399999,
     "features_size": 128,
     "subsampling_factor": 8,
-    "max_tokens_per_step": 10
+    "max_tokens_per_step": 10,
+    "encoder_hidden_size": 1024,
+    "decoder_hidden_size": 640,
+    "decoder_layers": 2
 }
 ```
 
@@ -23,6 +26,12 @@ RNN-T/TDT decoding.
 
 `max_audio_samples` is the maximum input length in samples at the model sample rate.
 The NeMo and GigaAM ASR wrappers calculate it from the encoder and preprocessor.
+
+For automatic [TensorRT decoder profiles](inference-configuration.md#shape-profiles),
+the GigaAM RNN-T and NeMo RNN-T/TDT wrappers save `encoder_hidden_size`,
+`decoder_hidden_size` and `decoder_layers` in `config.json`. Older exports still
+work without these fields. Canary uses `decoder_hidden_size`, `decoder_layers`
+and `max_sequence_length`.
 
 If the exporter saves weights in separate `.onnx.data` files, keep each file in
 the same directory as its corresponding `.onnx` file.

@@ -74,7 +74,7 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     import onnxruntime as ort
     import onnxruntime_ep_nv_tensorrt_rtx as ep
 
-    ort.register_execution_provider_library("nv_tensorrt_rtx_ep_registration", ep.get_library_path())
+    ort.register_execution_provider_library(ep.get_ep_name(), ep.get_library_path())
 
     model = onnx_asr.load_model(
         "nemo-parakeet-tdt-0.6b-v3", providers=["NvTensorRTRTXExecutionProvider", "CPUExecutionProvider"]
@@ -195,7 +195,7 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     import onnxruntime as ort
     import onnxruntime_ep_webgpu as ep
 
-    ort.register_execution_provider_library("webgpu_ep_registration", ep.get_library_path())
+    ort.register_execution_provider_library(ep.get_ep_name(), ep.get_library_path())
 
     model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["WebGpuExecutionProvider", "CPUExecutionProvider"])
     ```
@@ -215,11 +215,34 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     import onnxruntime as ort
     import onnxruntime_ep_openvino as ep
 
-    ort.register_execution_provider_library("openvino_ep_registration", ep.get_library_path())
+    ort.register_execution_provider_library(ep.get_ep_name(), ep.get_library_path())
 
     model = onnx_asr.load_model(
         "nemo-parakeet-tdt-0.6b-v3",
         providers=["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+    )
+    ```
+
+=== "Qualcomm Snapdragon"
+
+    Install the [QNN plugin](https://github.com/onnxruntime/onnxruntime-qnn/blob/main/docs/execution_providers/QNN-ExecutionProvider.md) alongside ONNX Runtime.
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]" onnxruntime-qnn
+    ```
+
+    Register the plugin, then select QNN with CPU as a fallback.
+
+    ```python
+    import onnx_asr
+    import onnxruntime as ort
+    import onnxruntime_qnn as ep
+
+    ort.register_execution_provider_library(ep.get_ep_name(), ep.get_library_path())
+
+    model = onnx_asr.load_model(
+        "nemo-parakeet-tdt-0.6b-v3",
+        providers=["QNNExecutionProvider", "CPUExecutionProvider"],
     )
     ```
 
@@ -229,7 +252,6 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
 
     | Package | Provider | Hardware | Status |
     |---|---|---|---|
-    | [`onnxruntime-qnn`](https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html) | `QNNExecutionProvider` | Qualcomm Snapdragon | Current |
     | [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) | `MIGraphXExecutionProvider` | AMD GPUs | Current |
     | [`onnxruntime-cann`](https://onnxruntime.ai/docs/execution-providers/community-maintained/CANN-ExecutionProvider.html) | `CANNExecutionProvider` | Huawei Ascend NPUs | Current |
     | [`onnxruntime-rocm`](https://onnxruntime.ai/docs/execution-providers/ROCm-ExecutionProvider.html) | `ROCMExecutionProvider` | AMD GPUs | Legacy; use [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) |

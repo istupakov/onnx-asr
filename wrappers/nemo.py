@@ -16,6 +16,7 @@ from nemo.utils.nemo_logging import Logger
 
 from onnx_asr.asr import TimestampedResult
 from wrappers.canary_onnx import export_canary_decoder
+from wrappers.transducer import transducer_config
 
 
 class NemoASR:
@@ -202,6 +203,7 @@ def _export_conformer(model: Any, path: Path, decoder_type: str | None) -> dict[
         decoder = path / "decoder_joint-model.onnx"
         model.decoder_joint.export(str(decoder), onnx_opset_version=20)
         onnx.checker.check_model(str(decoder), full_check=True)
+        config.update(transducer_config(decoder))
         decoding = model.cfg.decoding
         kind = "tdt" if decoding.get("model_type") == "tdt" else "rnnt"
         config["max_tokens_per_step"] = decoding.get("greedy", {}).get("max_symbols") or 10

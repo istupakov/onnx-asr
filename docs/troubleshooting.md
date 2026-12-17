@@ -13,7 +13,7 @@
 
 If ONNX Runtime reports `External data path validation failed` and says the path escapes the model directory, it may be rejecting cache symlinks to the model's external weights. [Hugging Face Hub 1.32.0](https://github.com/huggingface/huggingface_hub/releases/tag/v1.32.0) introduced a shared blob store that can put the ONNX file and its external weights in different directories.
 
-For the shared cache, use ONNX Runtime **1.32.0 or later**, or **older than 1.24** if your model and platform support it. For example, Parakeet TDT v3 was tested with both 1.23.2 and 1.32.0.
+ONNX Runtime 1.32 includes a [fix for this issue](https://github.com/microsoft/onnxruntime/pull/34099), but some builds lack it.
 
 If you need to keep your current ONNX Runtime version:
 
@@ -27,7 +27,7 @@ If you need to keep your current ONNX Runtime version:
 
     From the CLI, use `onnx-asr nemo-parakeet-tdt-0.6b-v3 input.wav -p models/parakeet-v3`.
 
-- **Keep using the Hub cache without shared blobs.** On ONNX Runtime 1.24.2 through 1.31.x, set [`HF_HUB_DISABLE_SHARED_BLOBS=1`](https://huggingface.co/docs/huggingface_hub/en/package_reference/environment_variables#hf_hub_disable_shared_blobs) and point `HF_HUB_CACHE` at a fresh cache directory before starting Python. This does not rewrite existing cache links. ONNX Runtime **1.24.1** also rejects the repository-local cache symlinks, so use the direct model directory or switch ONNX Runtime versions instead.
+- **Keep using the Hub cache without shared blobs.** For ONNX Runtime 1.24.2 through 1.31.x and affected 1.32 builds, set [`HF_HUB_DISABLE_SHARED_BLOBS=1`](https://huggingface.co/docs/huggingface_hub/en/package_reference/environment_variables#hf_hub_disable_shared_blobs) and point `HF_HUB_CACHE` at a fresh cache directory before starting Python. This does not rewrite existing cache links. ONNX Runtime **1.24.1** also rejects the repository-local cache symlinks, so use the direct model directory or switch ONNX Runtime versions instead.
 
 ## Quantized graph optimization
 

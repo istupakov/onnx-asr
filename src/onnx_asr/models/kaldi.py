@@ -25,11 +25,12 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
-        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
-        self._joiner = create_onnx_session(model_files["joiner"], onnx_options)
+        self._decoder = create_onnx_session(model_files["decoder"], self.decoder_config)
+        self._joiner = create_onnx_session(model_files["joiner"], self.decoder_config)
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:

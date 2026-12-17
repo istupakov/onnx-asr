@@ -76,8 +76,9 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
         # Some convolutional CTC exports omit the length input.
         self._model_has_length = any(i.name == "length" for i in self._model.get_inputs())
@@ -103,10 +104,23 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
-        self._decoder_joint = create_onnx_session(model_files["decoder_joint"], onnx_options)
+        self._decoder_joint = create_onnx_session(
+            model_files["decoder_joint"],
+            self.decoder_config,
+            transform_shapes=self._decoder_shapes if self._has_decoder_shapes else None,
+        )
+
+    def _decoder_shapes(self, batch: int, point: str, **_kwargs: int) -> str:
+        batch = 1 if point == "min" else batch
+        state = f"{self.config['decoder_layers']}x{batch}x{self.config['decoder_hidden_size']}"
+        return (
+            f"encoder_outputs:{batch}x{self.config['encoder_hidden_size']}x1,targets:{batch}x1,target_length:{batch},"
+            f"input_states_1:{state},input_states_2:{state}"
+        )
 
     @property
     def _max_tokens_per_step(self) -> int:
@@ -123,6 +137,9 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
         return encoder_out.transpose(0, 2, 1), encoder_out_lens
 
     def _create_state(self) -> _STATE_TYPE:
+        if self._has_decoder_shapes:
+            shape = (self.config["decoder_layers"], 1, self.config["decoder_hidden_size"])
+            return np.zeros(shape, dtype=np.float32), np.zeros(shape, dtype=np.float32)
         shapes = {x.name: x.shape for x in self._decoder_joint.get_inputs()}
         return (
             np.zeros(shape=(shapes["input_states_1"][0], 1, shapes["input_states_1"][2]), dtype=np.float32),
@@ -171,10 +188,13 @@ class NemoConformerAED(_NemoConformer):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
-        self._decoder = create_onnx_session(model_files["decoder"], onnx_options, transform_shapes=self._decoder_shapes)
+        self._decoder = create_onnx_session(
+            model_files["decoder"], self.decoder_config, transform_shapes=self._decoder_shapes
+        )
 
         self._alignment = (
             create_onnx_session(model_files["alignment"], onnx_options, transform_shapes=self._encoder_shapes)

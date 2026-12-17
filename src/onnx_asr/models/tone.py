@@ -21,8 +21,9 @@ class TOneCtc(_AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
 
         shapes = {x.name: x.shape for x in self._model.get_inputs()}

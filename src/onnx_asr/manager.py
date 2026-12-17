@@ -173,7 +173,7 @@ class Manager:
         if from_hf_cache and "External data path validation failed" in message and "escapes" in message:
             exc.add_note(
                 f"onnx-asr note: ONNX Runtime {version} rejected the external weight path in the Hugging Face cache. "
-                "Try ONNX Runtime <1.24 or >=1.32.0 if compatible, or download to a local directory. "
+                "Download to a local directory or use an ONNX Runtime build with the Hugging Face cache fix. "
                 f"See {_TROUBLESHOOTING_URL}#external-weights-in-the-hugging-face-cache"
             )
         elif "TransposeDQWeightsForMatMulNBits" in message and "Missing required scale" in message:
@@ -189,6 +189,7 @@ class Manager:
         *,
         quantization: str | None = None,
         config: OnnxSessionOptions | None = None,
+        decoder_config: OnnxSessionOptions | None = None,
     ) -> TextResultsAsrAdapter:
         """Create a speech recognizer with preprocessing and audio resampling.
 
@@ -196,6 +197,7 @@ class Manager:
             resolver: Resolver for the ASR model specification and files.
             quantization: Export variant to load, or `None` to use the model specification's default.
             config: Session options for the model only, replacing the default model session options.
+            decoder_config: ONNX Runtime session options for decoding. Defaults to the model settings.
 
         """
         if config is None:
@@ -204,7 +206,12 @@ class Manager:
             )
         model_files = resolver.resolve_model(quantization=quantization)
         try:
-            asr = resolver.model_type(model_files, self._create_preprocessor, self._with_tensorrt_profile(config))
+            asr = resolver.model_type(
+                model_files,
+                self._create_preprocessor,
+                self._with_tensorrt_profile(config),
+                self._with_tensorrt_profile(decoder_config) if decoder_config is not None else None,
+            )
         except OnnxRuntimeFail as exc:
             self._add_onnxruntime_load_note(exc, from_hf_cache=resolver.local_dir is None)
             raise
