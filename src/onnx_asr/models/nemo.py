@@ -1,20 +1,45 @@
 """NeMo model implementations."""
 
+import re
+import unicodedata
 from collections.abc import Callable, Iterator
+from functools import cached_property
 from math import ceil
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
+from onnxruntime import OrtValue
 
-from onnx_asr.asr import TimestampedResult, _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
+from onnx_asr.asr import TimestampedResult, _AsrWithCtcDecoding, _AsrWithTransducerDecoding, _AsrWithVocab
 from onnx_asr.models.ctc_alignment import align_tokens
-from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 
-class _NemoConformer(_AsrWithDecoding):
+class _NemoConformer(_AsrWithVocab):
+    _strip_space_before_punct = True
+
+    @cached_property
+    def _space_before_punct(self) -> re.Pattern[str] | None:
+        # NeMo excludes special tokens and word starts (▁ becomes a space at vocab load).
+        special = re.compile(r"\[.*\]$|<.*>$|##| |\s*$")
+        punctuation = {
+            char
+            for token in self._vocab.values()
+            if not special.match(token)
+            for char in token
+            if unicodedata.category(char).startswith("P")
+        }
+        return re.compile(r"\s([" + re.escape("".join(sorted(punctuation))) + "])") if punctuation else None
+
+    def _decode_text(self, tokens: list[str]) -> str:
+        text = super()._decode_text(tokens)
+        if self._strip_space_before_punct and self._space_before_punct:
+            return self._space_before_punct.sub(r"\1", text)
+        return text
+
     @property
     def _features_size(self) -> int:
         return self.config.get("features_size", 80)
@@ -130,6 +155,8 @@ class NemoConformerTdt(NemoConformerRnnt):
 class NemoConformerAED(_NemoConformer):
     """NeMo Conformer AED model implementations."""
 
+    _strip_space_before_punct = False
+
     def __init__(  # noqa: D107
         self,
         model_files: dict[str, Path],
@@ -150,6 +177,8 @@ class NemoConformerAED(_NemoConformer):
         # Flash has a separate space token per tokenizer. Only v2 prefixes the prompt with a space.
         self._prefix = [self._tokens[" "]] if list(self._vocab.values()).count(" ") == 1 else []
         mems = next(x for x in self._decoder.get_inputs() if x.name == "decoder_mems")
+        self._device_type, self._device_id = get_onnx_device(self._decoder)
+        self._cache_dtype = np.float16 if mems.type == "tensor(float16)" else np.float32
         self._cache_slots, self._hidden_size = mems.shape[0], mems.shape[3]
 
     def _decoder_shapes(self, batch: int, waveform_len_ms: int, point: str) -> str:
@@ -177,45 +206,47 @@ class NemoConformerAED(_NemoConformer):
 
     def _encode(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+    ) -> tuple[OrtValue, OrtValue]:
         for code in (kwargs.get("language"), kwargs.get("target_language")):
             if code is not None and (len(str(code)) != 2 or f"<|{code}|>" not in self._tokens):
                 raise LanguageNotSupportedError(str(code))
-        encoder_embeddings, encoder_mask = self._encoder.run(
-            ["encoder_embeddings", "encoder_mask"], {"audio_signal": features, "length": features_lens}
-        )
-        assert is_float32_array(encoder_embeddings)
-        assert is_int64_array(encoder_mask)
-        return encoder_embeddings, encoder_mask
+        binding = self._encoder.io_binding()
+        binding.bind_cpu_input("audio_signal", features)
+        binding.bind_cpu_input("length", features_lens)
+        binding.bind_output("encoder_embeddings", self._device_type, self._device_id)
+        binding.bind_output("encoder_mask", self._device_type, self._device_id)
+        self._encoder.run_with_iobinding(binding)
+        embeddings, mask = binding.get_outputs()
+        return embeddings, mask
 
     def _decode(
         self,
         input_ids: npt.NDArray[np.int64],
-        encoder_embeddings: npt.NDArray[np.float32],
-        encoder_mask: npt.NDArray[np.int64],
-        decoder_mems: npt.NDArray[np.float32],
-    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
-        logits, decoder_hidden_states = self._decoder.run(
-            ["logits", "decoder_hidden_states"],
-            {
-                "input_ids": input_ids,
-                "encoder_embeddings": encoder_embeddings,
-                "encoder_mask": encoder_mask,
-                "decoder_mems": decoder_mems,
-            },
-        )
+        encoder_embeddings: OrtValue,
+        encoder_mask: OrtValue,
+        decoder_mems: OrtValue,
+    ) -> tuple[npt.NDArray[np.float32], OrtValue]:
+        binding = self._decoder.io_binding()
+        binding.bind_cpu_input("input_ids", input_ids)
+        binding.bind_ortvalue_input("encoder_embeddings", encoder_embeddings)
+        binding.bind_ortvalue_input("encoder_mask", encoder_mask)
+        binding.bind_ortvalue_input("decoder_mems", decoder_mems)
+        binding.bind_output("logits")
+        binding.bind_output("decoder_hidden_states", self._device_type, self._device_id)
+        self._decoder.run_with_iobinding(binding)
+        scores, cache = binding.get_outputs()
+        logits = scores.numpy()
         assert is_float32_array(logits)
-        assert is_float32_array(decoder_hidden_states)
-        return logits, decoder_hidden_states
+        return logits, cache
 
     def _decoding(
         self,
-        encoder_embeddings: npt.NDArray[np.float32],
-        encoder_mask: npt.NDArray[np.int64],
+        encoder_embeddings: OrtValue,
+        encoder_mask: OrtValue,
         /,
         **kwargs: object | None,
     ) -> Iterator[tuple[list[int], list[int] | None, list[float], list[int] | None]]:
-        batch_size = encoder_embeddings.shape[0]
+        batch_size = encoder_embeddings.shape()[0]
         language = kwargs.get("language") or "en"
         target = kwargs.get("target_language") or language
         pnc = kwargs.get("pnc")
@@ -236,7 +267,9 @@ class NemoConformerAED(_NemoConformer):
             self._tokens["<|nodiarize|>"],
         ]
         input_ids = np.tile(np.asarray(prompt, dtype=np.int64), (batch_size, 1))
-        decoder_mems = np.empty((self._cache_slots, batch_size, 0, self._hidden_size), dtype=np.float32)
+        decoder_mems = OrtValue.ortvalue_from_numpy(
+            np.empty((self._cache_slots, batch_size, 0, self._hidden_size), dtype=self._cache_dtype)
+        )
         tokens: list[list[int]] = [[] for _ in range(batch_size)]
         logprobs: list[list[float]] = [[] for _ in range(batch_size)]
         markers: list[list[tuple[int, int]]] = [[] for _ in range(batch_size)]
@@ -282,16 +315,17 @@ class NemoConformerAED(_NemoConformer):
         """Align transcriptions against the same features used by the AED encoder."""
         language = kwargs.get("language") or "en"
         target = kwargs.get("target_language") or language
-        if self._alignment is None or not kwargs.get("need_timestamps") or target != language:
-            yield from super().recognize_batch(waveforms, waveforms_len, **kwargs)
-            return
-
         self._check_audio_duration(waveforms_len)
         features, lengths = self._preprocessor(waveforms, waveforms_len)
         embeddings, mask = self._encode(features, lengths, **kwargs)
         decoded = self._decoding(embeddings, mask, **kwargs)
+        if self._alignment is None or not kwargs.get("need_timestamps") or target != language:
+            for result in decoded:
+                yield self._decode_tokens(*result)
+            return
+
         (scores,) = self._alignment.run(["logprobs"], {"audio_signal": features, "length": lengths})
         assert is_float32_array(scores)
-        for (ids, _, probs, _), frames, length in zip(decoded, scores, mask.sum(axis=1), strict=True):
+        for (ids, _, probs, _), frames, length in zip(decoded, scores, mask.numpy().sum(axis=1), strict=True):
             starts, ends = align_tokens(frames[:length], ids, scores.shape[-1] - 1)
             yield self._decode_tokens(ids, starts, probs, ends)

@@ -55,9 +55,10 @@ class TOneCtc(_AsrWithCtcDecoding):
     def _encode_chunk(
         self, waveforms: npt.NDArray[np.float32], state: npt.NDArray[np.float16]
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float16]]:
+        pcm = np.rint(waveforms * 32768).clip(-32768, 32767).astype(np.int32)
         (logprobs, new_state) = self._model.run(
             ["logprobs", "state_next"],
-            {"signal": (waveforms[..., None] * (2**15 - 1)).astype(np.int32), "state": state},
+            {"signal": pcm[..., None], "state": state},
         )
         assert is_float32_array(logprobs)
         assert is_float16_array(new_state)
