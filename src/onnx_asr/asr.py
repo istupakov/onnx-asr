@@ -147,7 +147,7 @@ class BaseAsr(Asr):
     def _preprocessor_name(self) -> str: ...
 
 
-class _AsrWithDecoding(BaseAsr):
+class _AsrWithVocab(BaseAsr):
     window_step = 0.01
 
     def __init__(
@@ -171,15 +171,8 @@ class _AsrWithDecoding(BaseAsr):
     @abstractmethod
     def _subsampling_factor(self) -> int: ...
 
-    @abstractmethod
-    def _encode(
-        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]: ...
-
-    @abstractmethod
-    def _decoding(
-        self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[tuple[Iterable[int], Iterable[int] | None, Iterable[float] | None, Iterable[int] | None]]: ...
+    def _decode_text(self, tokens: list[str]) -> str:
+        return "".join(tokens).lstrip(" ")
 
     def _decode_tokens(
         self,
@@ -189,7 +182,7 @@ class _AsrWithDecoding(BaseAsr):
         end_indices: Iterable[int] | None,
     ) -> TimestampedResult:
         tokens = [self._vocab[i] for i in ids]
-        text = "".join(tokens).lstrip(" ")
+        text = self._decode_text(tokens)
         timestamps = (
             None if indices is None else (self.window_step * self._subsampling_factor * np.asarray(indices)).tolist()
         )
@@ -201,6 +194,18 @@ class _AsrWithDecoding(BaseAsr):
         return TimestampedResult(
             text, timestamps, tokens, None if logprobs is None else np.asarray(logprobs).tolist(), end_timestamps
         )
+
+
+class _AsrWithDecoding(_AsrWithVocab):
+    @abstractmethod
+    def _encode(
+        self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]: ...
+
+    @abstractmethod
+    def _decoding(
+        self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
+    ) -> Iterator[tuple[Iterable[int], Iterable[int] | None, Iterable[float] | None, Iterable[int] | None]]: ...
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None

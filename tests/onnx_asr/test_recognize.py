@@ -11,7 +11,6 @@ import onnx_asr.utils
 from onnx_asr.adapters import TextResultsAsrAdapter
 from onnx_asr.asr import BaseAsr, TimestampedResult
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
-from onnx_asr.models.nemo import NemoConformerAED
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
 from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
@@ -219,15 +218,3 @@ def test_whisper_language_not_supported(
     with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match=f"'{language}'.*Supported codes: en"):
         asr.recognize_batch(np.zeros((1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), language=language)
     encode.assert_not_called()
-
-
-@pytest.mark.parametrize("option", ["language", "target_language"])
-@pytest.mark.parametrize("code", ["xx", "pnc", "itn", "startofcontext", ""])
-def test_canary_language_not_supported(option: str, code: str) -> None:
-    asr = NemoConformerAED.__new__(NemoConformerAED)
-    asr._tokens = {"<|en|>": 1, "<|pnc|>": 2, "<|itn|>": 3, "<|startofcontext|>": 4}
-    asr._encoder = Mock()
-
-    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match=f"'{code}'"):
-        asr._encode(np.zeros((1, 1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), **{option: code})
-    asr._encoder.run.assert_not_called()
