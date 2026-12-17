@@ -1,73 +1,89 @@
-"""Wrapper for sherpa-onnx models."""
+"""Run sherpa-onnx models on individual recordings."""
 
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal
 
 import numpy as np
-import numpy.typing as npt
 import sherpa_onnx
-
-from onnx_asr.asr import TimestampedResult
-from onnx_asr.resolver import ModelSpec, Resolver
+from huggingface_hub import snapshot_download
 
 
-def _sherpa_file_patterns(quantization: str | None) -> dict[str, str]:
-    suffix = "?" + quantization if quantization else ""
-    return {
-        "encoder": f"*/encoder{suffix}.onnx",
-        "decoder": f"*/decoder{suffix}.onnx",
-        "joiner": f"*/joiner{suffix}.onnx",
-        "tokens": "*/tokens.txt",
-        "bpe_vocab": "*/unigram_500.vocab",
+def _files(kind: str, precision: str) -> dict[str, str]:
+    """Select the published graphs, including external weights."""
+    suffix = ".int8" if precision == "int8" else ""
+    if kind == "vosk":
+        return {
+            "encoder": f"*/encoder{suffix}.onnx",
+            "decoder": f"*/decoder{suffix}.onnx",
+            "joiner": f"*/joiner{suffix}.onnx",
+            "tokens": "*/tokens.txt",
+            "bpe_vocab": "*/unigram_500.vocab",
+        }
+    if kind in ("tone", "giga_ctc"):
+        return {"model": f"model{suffix}.onnx", "tokens": "tokens.txt"}
+    prefix = {"base": "base-", "turbo": "turbo-"}.get(kind, "")
+    encoder = ".int8" if precision == "int8_encoder" else suffix
+    files = {
+        "encoder": f"{prefix}encoder{encoder}.onnx",
+        "decoder": f"{prefix}decoder{suffix}.onnx",
+        "tokens": f"{prefix}tokens.txt",
     }
+    if kind in ("parakeet", "giga_rnnt"):
+        files["joiner"] = f"joiner{suffix}.onnx"
+    if kind in ("parakeet", "turbo") and precision == "fp32":
+        files["weights"] = f"{prefix}encoder.weights"
+    return files
 
 
 class SherpaASR:
-    """Wrapper model for sherpa-onnx ASR."""
+    """Decode a single waveform with a published Sherpa export."""
 
     def __init__(
         self,
-        repo_id: str | None = None,
-        local_dir: Path | None = None,
+        repo: str,
         *,
-        offline: bool | None = None,
-        quantization: str | None = None,
-        **kwargs: Any,
+        kind: str,
+        language: str,
+        precision: str,
+        provider: str,
+        num_threads: int,
+        decoding_method: str,
     ):
-        """Create wrapper."""
-        resolver = Resolver(
-            ModelSpec(SherpaASR, _sherpa_file_patterns), repo_id=repo_id, local_dir=local_dir, offline=offline
-        )
-        model_files = resolver.resolve_model(quantization=quantization)
+        """Download the selected graphs and create the recognizer."""
+        patterns = _files(kind, precision)
+        root = Path(snapshot_download(repo, allow_patterns=list(patterns.values())))
+        files = {}
+        for key, pattern in patterns.items():
+            path = next(root.glob(pattern), None)
+            if path is None:
+                raise FileNotFoundError(root / pattern)
+            if key != "weights":
+                files[key] = str(path)
 
-        self._recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-            str(model_files["encoder"]),
-            str(model_files["decoder"]),
-            str(model_files["joiner"]),
-            str(model_files["tokens"]),
-            bpe_vocab=str(model_files["bpe_vocab"]),
-            modeling_unit="bpe",
-            **kwargs,
-        )
+        options = dict(files, provider=provider, num_threads=num_threads, decoding_method=decoding_method)
+        self.streaming = kind == "tone"
+        if self.streaming:
+            self.model = sherpa_onnx.OnlineRecognizer.from_t_one_ctc(**options)
+        elif kind == "canary":
+            self.model = sherpa_onnx.OfflineRecognizer.from_nemo_canary(**options, src_lang=language, tgt_lang=language)
+        elif kind == "giga_ctc":
+            self.model = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(**options, feature_dim=64)
+        elif kind in ("base", "turbo"):
+            self.model = sherpa_onnx.OfflineRecognizer.from_whisper(**options, language=language)
+        elif kind == "vosk":
+            self.model = sherpa_onnx.OfflineRecognizer.from_transducer(**options, modeling_unit="bpe")
+        else:
+            self.model = sherpa_onnx.OfflineRecognizer.from_transducer(**options, model_type="nemo_transducer")
 
-    @staticmethod
-    def _get_sample_rate() -> Literal[8_000, 16_000]:
-        return 16_000
-
-    def recognize_batch(
-        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
-    ) -> Iterator[TimestampedResult]:
-        """Recognize waveforms batch."""
-        streams = []
-        for waveform, waveform_len in zip(waveforms, waveforms_len, strict=True):
-            stream = self._recognizer.create_stream()
-            stream.accept_waveform(self._get_sample_rate(), waveform[:waveform_len])
-            streams.append(stream)
-        self._recognizer.decode_streams(streams)
-        return (
-            TimestampedResult(
-                stream.result.text, stream.result.timestamps, stream.result.tokens, stream.result.ys_log_probs
-            )
-            for stream in streams
-        )
+    def transcribe(self, audio: np.ndarray) -> str:
+        """Decode a 16 kHz clip or an 8 kHz clip for T-one."""
+        stream = self.model.create_stream()
+        if not self.streaming:
+            stream.accept_waveform(16000, audio)
+            self.model.decode_stream(stream)
+            return str(stream.result.text)
+        # T-one needs 300 ms of left padding and 660 ms of right padding.
+        stream.accept_waveform(8000, np.pad(audio, (2400, 5280)))
+        stream.input_finished()
+        while self.model.is_ready(stream):
+            self.model.decode_stream(stream)
+        return str(self.model.get_result(stream))

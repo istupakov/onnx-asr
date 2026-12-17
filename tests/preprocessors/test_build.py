@@ -13,7 +13,7 @@ def test_raw_preprocessor_domains() -> None:
     functions.append(resample.create_resampler(44_100, 16_000))
     for function in functions:
         assert function.to_function_proto().domain == onnx_asr_opset.domain
-        model = function.to_model_proto()
+        model = function.to_model_proto()  # type: ignore[no-untyped-call]
         onnx.checker.check_model(model, full_check=True)
         assert "this" not in {opset.domain for opset in model.opset_import}
         assert all(local.domain == onnx_asr_opset.domain for local in model.functions)

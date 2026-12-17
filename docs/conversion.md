@@ -7,6 +7,7 @@ Parakeet TDT 0.6B v3.
 ```json
 {
     "model_type": "nemo-conformer-tdt",
+    "max_audio_samples": 6399999,
     "features_size": 128,
     "subsampling_factor": 8,
     "max_tokens_per_step": 10
@@ -20,6 +21,9 @@ Choose `model_type` from the
 `max_tokens_per_step` limits tokens emitted at one encoder position during greedy
 RNN-T/TDT decoding.
 
+`max_audio_samples` is the maximum input length in samples at the model sample rate.
+The NeMo and GigaAM ASR wrappers calculate it from the encoder and preprocessor.
+
 If the exporter saves weights in separate `.onnx.data` files, keep each file in
 the same directory as its corresponding `.onnx` file.
 
@@ -27,44 +31,44 @@ You can upload the exported model to the Hugging Face Hub and download it with `
 
 Optionally, simplify and optimize the exported ONNX graphs with [OnnxSlim](https://github.com/inisis/OnnxSlim). Check recognition results after optimization.
 
-## NVIDIA NeMo Conformer/FastConformer/Parakeet
+## INT8 and mixed FP16
 
-Install **NeMo Toolkit**:
+For NeMo Conformer, Canary, GigaAM v4 and GigaAM Multilingual v2, run either
+command from the repository root. For [Whisper ORT](#openai-whisper-with-onnxruntime-export),
+only FP16 uses this converter. Replace
+`model-dir` with the directory containing the FP32 graphs and `config.json`.
 
 ```sh
-pip install "nemo_toolkit[asr]"
+python -m wrappers.convert model-dir int8
+python -m wrappers.convert model-dir fp16
 ```
 
-Export the model:
+The converter writes `.int8.onnx` or `.fp16.onnx` files alongside the originals
+and checks each graph with ONNX shape and type inference enabled.
+Keep all graphs from the same variant together.
+Canary INT8 uses integer matrix products for pointwise Conv1d layers.
+For Canary, the FP16 encoder and decoder exchange FP16 embeddings and KV cache.
+
+## NVIDIA NeMo Conformer/FastConformer/Parakeet
+
+From the repository root, install the export dependencies:
+
+```sh
+pip install -e ".[cpu]" "nemo_toolkit[asr]" onnx onnxscript
+```
+
+Pass a Hugging Face model ID or the path to a local `.nemo` checkpoint:
 
 ```py
-import nemo.collections.asr as nemo_asr
-from pathlib import Path
+from wrappers.nemo import NemoASR
 
-model = nemo_asr.models.ASRModel.from_pretrained("nvidia/parakeet-tdt-0.6b-v3")
-
-onnx_dir = Path("nemo-onnx")
-onnx_dir.mkdir(exist_ok=True)
-model.export(str(Path(onnx_dir, "model.onnx")))
-
-with Path(onnx_dir, "vocab.txt").open("wt") as f:
-    for i, token in enumerate([*model.tokenizer.vocab, "<blk>"]):
-        f.write(f"{token} {i}\n")
+NemoASR("nvidia/parakeet-tdt-0.6b-v3").export("nemo-onnx")
 ```
 
-Pass the checkpoint name to `from_pretrained()` and set the corresponding
-`model_type` in `config.json`.
-
-| NeMo checkpoint | `model_type` |
-| --- | --- |
-| `nvidia/parakeet-ctc-0.6b` | `nemo-conformer-ctc` |
-| `nvidia/parakeet-rnnt-0.6b` | `nemo-conformer-rnnt` |
-| `nvidia/parakeet-tdt-0.6b-v2` or `nvidia/parakeet-tdt-0.6b-v3` | `nemo-conformer-tdt` |
-| `nvidia/stt_ru_fastconformer_hybrid_large_pc` | `nemo-conformer-rnnt` or `nemo-conformer-ctc` |
-
-NeMo exports the RNN-T branch of a hybrid model by default. To export the CTC
-branch, call `model.set_export_config({"decoder_type": "ctc"})` before
-`model.export(...)`. Use a separate output directory and `config.json` for each branch.
+The wrapper writes the FP32 graphs, `config.json` and `vocab.txt`.
+For hybrid checkpoints such as `nvidia/stt_ru_fastconformer_hybrid_large_pc`,
+it exports both CTC and RNN-T. Pass `decoder_type="ctc"` or `decoder_type="rnnt"`
+to `NemoASR` to export one head. Use a separate directory for each export.
 
 ## NVIDIA NeMo Canary
 
@@ -98,8 +102,8 @@ From the [onnx-asr](https://github.com/istupakov/onnx-asr) repository root, inst
 
 ```sh
 git clone https://github.com/salute-developers/GigaAM.git
-pip install ./GigaAM --extra-index-url https://download.pytorch.org/whl/cpu
-pip install -e ".[cpu]" onnx onnxscript
+pip install "torch>=2.6" "torchaudio>=2.6" --index-url https://download.pytorch.org/whl/cpu
+pip install ./GigaAM -e ".[cpu]" onnx onnxscript "onnx-ir>=1.2.0"
 ```
 
 Export the model:
@@ -116,24 +120,20 @@ Use a separate output directory for each checkpoint.
 The wrapper exports both raw and E2E heads in FP32 using Dynamo with opset 20
 and saves the vocabularies and `config.json`.
 
+The offline encoder uses a broadcast padding mask and normalizes context weights
+before accumulation to reduce TensorRT memory use and prevent FP16 overflow.
+
 ## OpenAI Whisper (with `onnxruntime` export)
 
-Export Whisper with [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/python/tools/transformers/models/whisper/README.md).
-The example below uses ONNX Runtime 1.32.0 and `transformers==4.46.3`.
-Use a separate environment for export because this exporter fails with Transformers 5.27.1.
-Replace `openai/whisper-base` to export another checkpoint.
+Export FP32 or INT8 from a local Whisper checkpoint using `transformers==4.46.3`.
+For FP16, convert the FP32 export.
 
 ```sh
-python3 -m onnxruntime.transformers.models.whisper.convert_to_onnx \
-    -m openai/whisper-base --output ./whisper-onnx \
-    --use_forced_decoder_ids --use_vocab_mask --use_prefix_vocab_mask \
-    --optimize_onnx --precision fp32
+hf download openai/whisper-base --local-dir ./whisper-base --include '*.json' merges.txt model.safetensors
+python -m wrappers.whisper_onnx ./whisper-base ./whisper-onnx
+python -m wrappers.whisper_onnx ./whisper-base ./whisper-onnx --int8
+python -m wrappers.convert ./whisper-onnx fp16
 ```
-
-Copy `vocab.json` and `added_tokens.json` from the checkpoint into `whisper-onnx`.
-In `config.json`, set `model_type` to `whisper-ort` and `features_size` to the
-checkpoint's `num_mel_bins`. Copy `suppress_tokens` and `begin_suppress_tokens`
-from the checkpoint's generation config.
 
 ## OpenAI Whisper (with `optimum` export)
 
