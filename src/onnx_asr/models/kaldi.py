@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithTransducerDecoding
+from onnx_asr.asr import _AsrWithTransducerDecoding, _concat_batch
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
@@ -74,16 +74,17 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         return {}
 
     def _decode(
-        self, prev_tokens: list[int], prev_state: _STATE_TYPE, encoder_out: npt.NDArray[np.float32]
-    ) -> tuple[npt.NDArray[np.float32], int, _STATE_TYPE]:
-        context = (-1, self._blank_idx, *prev_tokens)[-self.CONTEXT_SIZE :]
+        self, tokens: list[list[int]], states: list[_STATE_TYPE], encoder_out: npt.NDArray[np.float32]
+    ) -> tuple[npt.NDArray[np.float32], list[int] | None, list[_STATE_TYPE]]:
+        contexts = [(-1, self._blank_idx, *ids[-self.CONTEXT_SIZE :])[-self.CONTEXT_SIZE :] for ids in tokens]
+        pending = [i for i, context in enumerate(contexts) if context not in states[i]]
+        if pending:
+            (outputs,) = self._decoder.run(["decoder_out"], {"y": [contexts[i] for i in pending]})
+            assert is_float32_array(outputs)
+            for row, i in enumerate(pending):
+                states[i][contexts[i]] = outputs[row : row + 1]
 
-        decoder_out = prev_state.get(context)
-        if decoder_out is None:
-            (_decoder_out,) = self._decoder.run(["decoder_out"], {"y": [context]})
-            assert is_float32_array(_decoder_out)
-            prev_state[context] = (decoder_out := _decoder_out)
-
-        (logit,) = self._joiner.run(["logit"], {"encoder_out": encoder_out[None, :], "decoder_out": decoder_out})
+        decoder_out = _concat_batch([states[i][context] for i, context in enumerate(contexts)])
+        (logit,) = self._joiner.run(["logit"], {"encoder_out": encoder_out, "decoder_out": decoder_out})
         assert is_float32_array(logit)
-        return np.squeeze(logit), -1, prev_state
+        return logit.reshape(len(states), -1), None, states

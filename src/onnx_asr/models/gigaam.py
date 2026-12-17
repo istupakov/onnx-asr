@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding
+from onnx_asr.asr import _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding, _concat_batch
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, is_int64_array
@@ -89,6 +89,11 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
         self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
         self._joiner = create_onnx_session(model_files["joint"], onnx_options)
 
+        # Legacy GigaAM v2/v3 exports only support one recording per decoding step.
+        self._single_decoder_batch = any(
+            session.get_inputs()[0].shape[0] == 1 for session in (self._decoder, self._joiner)
+        )
+
     @property
     def _max_tokens_per_step(self) -> int:
         return self.config.get("max_tokens_per_step", 3)
@@ -118,29 +123,30 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
         ]
 
     def _decode(
-        self, prev_tokens: list[int], prev_state: _STATE_TYPE, encoder_out: npt.NDArray[np.float32]
-    ) -> tuple[npt.NDArray[np.float32], int, _STATE_TYPE]:
-        if len(prev_state) == 2:
+        self, tokens: list[list[int]], states: list[_STATE_TYPE], encoder_out: npt.NDArray[np.float32]
+    ) -> tuple[npt.NDArray[np.float32], list[int] | None, list[_STATE_TYPE]]:
+        # A blank keeps the cached predictor output until the next token.
+        pending = [i for i, state in enumerate(states) if len(state) == 2]
+        if pending:
+            h, c = (_concat_batch([states[i][k] for i in pending], axis=1) for k in range(2))
             decoder_out, state1, state2 = self._decoder.run(
                 ["dec", "h", "c"],
                 {
-                    "x": [[prev_tokens[-1] if prev_tokens else self._blank_idx]],
-                    "h.1": prev_state[0],
-                    "c.1": prev_state[1],
+                    "x": [[tokens[i][-1] if tokens[i] else self._blank_idx] for i in pending],
+                    "h.1": h,
+                    "c.1": c,
                 },
             )
             assert is_float32_array(decoder_out)
             assert is_float32_array(state1)
             assert is_float32_array(state2)
-            prev_state[:] = (decoder_out, state1, state2)
-        else:
-            decoder_out, state1, state2 = prev_state
+            for row, i in enumerate(pending):
+                states[i][:] = [state1[:, row : row + 1], state2[:, row : row + 1], decoder_out[row : row + 1]]
 
-        (joint,) = self._joiner.run(
-            ["joint"], {"enc": encoder_out[None, :, None], "dec": decoder_out.transpose(0, 2, 1)}
-        )
+        dec = _concat_batch([state[2] for state in states])
+        (joint,) = self._joiner.run(["joint"], {"enc": encoder_out[:, :, None], "dec": dec.transpose(0, 2, 1)})
         assert is_float32_array(joint)
-        return np.squeeze(joint), -1, [state1, state2]
+        return joint.reshape(len(states), -1), None, [state[:2] for state in states]
 
 
 class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
