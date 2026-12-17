@@ -238,7 +238,13 @@ class _AsrWithCtcDecoding(_AsrWithDecoding):
             yield batch_tokens[i][mask], idx, np.add.reduceat(batch_logprobs[i], idx), end_idx
 
 
+def _concat_batch(parts: Sequence[npt.NDArray[np.float32]], axis: int = 0) -> npt.NDArray[np.float32]:
+    return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=axis)
+
+
 class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
+    _single_decoder_batch = False
+
     @property
     @abstractmethod
     def _max_tokens_per_step(self) -> int: ...
@@ -248,46 +254,64 @@ class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
 
     @abstractmethod
     def _decode(
-        self, prev_tokens: list[int], prev_state: S, encoder_out: npt.NDArray[np.float32]
-    ) -> tuple[npt.NDArray[np.float32], int, S]: ...
+        self, tokens: list[list[int]], states: list[S], encoder_out: npt.NDArray[np.float32]
+    ) -> tuple[npt.NDArray[np.float32], list[int] | None, list[S]]: ...
 
     def _decoding(
         self, encoder_out: npt.NDArray[np.float32], encoder_out_lens: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[tuple[Iterable[int], Iterable[int], Iterable[float] | None, Iterable[int]]]:
+        assert encoder_out_lens.shape == (len(encoder_out),)
+        if self._single_decoder_batch and len(encoder_out) > 1:
+            for i in range(len(encoder_out)):
+                yield from self._decoding(encoder_out[i : i + 1], encoder_out_lens[i : i + 1], **kwargs)
+            return
+
         need_logprobs = kwargs.get("need_logprobs")
-        if self.clamp_encoder_out_lens:  # Low-precision inference may overestimate encoder output lengths.
-            encoder_out_lens = np.minimum(encoder_out_lens, encoder_out.shape[1])
+        # Low-precision inference may overestimate encoder output lengths.
+        max_frames = encoder_out.shape[1]
+        encoder_out_lens = np.minimum(encoder_out_lens, max_frames) if self.clamp_encoder_out_lens else encoder_out_lens
+        assert np.all(encoder_out_lens <= max_frames)
+        lengths = encoder_out_lens.tolist()
+        size = len(lengths)
+        tokens: list[list[int]] = [[] for _ in lengths]
+        starts: list[list[int]] = [[] for _ in lengths]
+        ends: list[list[int]] = [[] for _ in lengths]
+        logprobs: list[list[float]] = [[] for _ in lengths]
+        positions = [0] * size
+        emitted = [0] * size
+        limit = self._max_tokens_per_step
+        active = [i for i in range(size) if lengths[i] > 0]
+        states = [self._create_state() for _ in lengths]
 
-        for encodings, encodings_len in zip(encoder_out, encoder_out_lens, strict=True):
-            assert encodings_len <= encodings.shape[0]
-            prev_state = self._create_state()
-            tokens: list[int] = []
-            timestamps: list[int] = []
-            logprobs: list[float] = []
-            end_timestamps: list[int] = []
-
-            t = 0
-            emitted_tokens = 0
-            while t < encodings_len:
-                logits, step, state = self._decode(tokens, prev_state, encodings[t])
-                assert logits.shape[-1] <= self._vocab_size
-
-                token = logits.argmax()
-
+        # Each active recording contributes one frame, even when TDT durations differ.
+        while active:
+            if len(active) == 1:
+                i = active[0]
+                frames = encoder_out[i, positions[i]][None, :]
+            else:
+                frames = encoder_out[active, [positions[i] for i in active]]
+            logits, durations, next_states = self._decode(
+                [tokens[i] for i in active], [states[i] for i in active], frames
+            )
+            assert logits.shape[-1] <= self._vocab_size
+            predictions = logits.argmax(axis=-1).tolist()
+            for row, i in enumerate(active):
+                token = predictions[row]
+                step = durations[row] if durations is not None else 0
                 if token != self._blank_idx:
-                    prev_state = state
-                    tokens.append(int(token))
-                    timestamps.append(t)
-                    end_timestamps.append(t + (1 if step < 0 else step))
-                    emitted_tokens += 1
+                    states[i] = next_states[row]
+                    tokens[i].append(token)
+                    starts[i].append(positions[i])
+                    ends[i].append(positions[i] + (step if durations is not None else 1))
+                    emitted[i] += 1
                     if need_logprobs:
-                        logprobs.append(log_softmax(logits)[token])
+                        logprobs[i].append(log_softmax(logits[row])[token])
 
-                if step > 0:
-                    t += step
-                    emitted_tokens = 0
-                elif token == self._blank_idx or emitted_tokens == self._max_tokens_per_step:
-                    t += 1
-                    emitted_tokens = 0
+                if step or token == self._blank_idx or emitted[i] == limit:
+                    positions[i] += step or 1
+                    emitted[i] = 0
 
-            yield tokens, timestamps, logprobs if need_logprobs else None, end_timestamps
+            active = [i for i in active if positions[i] < lengths[i]]
+
+        for i in range(size):
+            yield tokens[i], starts[i], logprobs[i] if need_logprobs else None, ends[i]

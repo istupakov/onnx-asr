@@ -235,6 +235,7 @@ def test_tensorrt_profile_is_scoped_to_manager(
     asr_resolver = create_asr_resolver("gigaam-v2-rnnt", local_dir=tmp_path)
     vad_resolver = create_vad_resolver("firered-vad", local_dir=tmp_path)
     session = Mock()
+    session.return_value.get_inputs.return_value = [Mock(shape=["batch", 1])]
     monkeypatch.setattr(rt, "InferenceSession", session)
     providers = [provider, "CPUExecutionProvider"]
     config: OnnxSessionOptions = {"providers": providers}

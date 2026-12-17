@@ -11,7 +11,13 @@ import numpy as np
 import numpy.typing as npt
 from onnxruntime import OrtValue
 
-from onnx_asr.asr import TimestampedResult, _AsrWithCtcDecoding, _AsrWithTransducerDecoding, _AsrWithVocab
+from onnx_asr.asr import (
+    TimestampedResult,
+    _AsrWithCtcDecoding,
+    _AsrWithTransducerDecoding,
+    _AsrWithVocab,
+    _concat_batch,
+)
 from onnx_asr.models.ctc_alignment import align_tokens
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
@@ -124,32 +130,35 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
         )
 
     def _decode(
-        self, prev_tokens: list[int], prev_state: _STATE_TYPE, encoder_out: npt.NDArray[np.float32]
-    ) -> tuple[npt.NDArray[np.float32], int, _STATE_TYPE]:
+        self, tokens: list[list[int]], states: list[_STATE_TYPE], encoder_out: npt.NDArray[np.float32]
+    ) -> tuple[npt.NDArray[np.float32], list[int] | None, list[_STATE_TYPE]]:
+        h, c = (_concat_batch(parts, axis=1) for parts in zip(*states, strict=True))
         outputs, state1, state2 = self._decoder_joint.run(
             ["outputs", "output_states_1", "output_states_2"],
             {
-                "encoder_outputs": encoder_out[None, :, None],
-                "targets": [[prev_tokens[-1] if prev_tokens else self._blank_idx]],
-                "target_length": [1],
-                "input_states_1": prev_state[0],
-                "input_states_2": prev_state[1],
+                "encoder_outputs": encoder_out[:, :, None],
+                "targets": [[ids[-1] if ids else self._blank_idx] for ids in tokens],
+                "target_length": [1] * len(states),
+                "input_states_1": h,
+                "input_states_2": c,
             },
         )
         assert is_float32_array(outputs)
         assert is_float32_array(state1)
         assert is_float32_array(state2)
-        return np.squeeze(outputs), -1, (state1, state2)
+        next_states = [(state1[:, i : i + 1], state2[:, i : i + 1]) for i in range(len(states))]
+        return outputs.reshape(len(states), -1), None, next_states
 
 
 class NemoConformerTdt(NemoConformerRnnt):
     """NeMo Conformer TDT model implementations."""
 
     def _decode(
-        self, prev_tokens: list[int], prev_state: _STATE_TYPE, encoder_out: npt.NDArray[np.float32]
-    ) -> tuple[npt.NDArray[np.float32], int, _STATE_TYPE]:
-        output, _, state = super()._decode(prev_tokens, prev_state, encoder_out)
-        return output[: self._vocab_size], int(output[self._vocab_size :].argmax()), state
+        self, tokens: list[list[int]], states: list[_STATE_TYPE], encoder_out: npt.NDArray[np.float32]
+    ) -> tuple[npt.NDArray[np.float32], list[int] | None, list[_STATE_TYPE]]:
+        output, _, next_states = super()._decode(tokens, states, encoder_out)
+        durations = output[:, self._vocab_size :].argmax(axis=-1)
+        return output[:, : self._vocab_size], durations.tolist(), next_states
 
 
 class NemoConformerAED(_NemoConformer):
