@@ -232,6 +232,9 @@ def test_tensorrt_profile_is_scoped_to_manager(
     for path in (encoder, decoder, joint, vad):
         path.touch()
     (tmp_path / "v2_vocab.txt").write_text("<blk> 0\n")
+    (tmp_path / "config.json").write_text(
+        '{"encoder_hidden_size": 768, "decoder_layers": 1, "decoder_hidden_size": 320}'
+    )
     asr_resolver = create_asr_resolver("gigaam-v2-rnnt", local_dir=tmp_path)
     vad_resolver = create_vad_resolver("firered-vad", local_dir=tmp_path)
     session = Mock()
@@ -254,7 +257,10 @@ def test_tensorrt_profile_is_scoped_to_manager(
         assert encoder_session.kwargs["provider_options"][0][option] == f"audio_signal:{batch}x64x5000,length:{batch}"
         assert decoder_session.args == (decoder,)
         assert joint_session.args == (joint,)
-        assert decoder_session.kwargs == joint_session.kwargs == config
+        assert decoder_session.kwargs["provider_options"][0][option] == (
+            f"x:{batch}x1,h.1:1x{batch}x320,c.1:1x{batch}x320"
+        )
+        assert joint_session.kwargs["provider_options"][0][option] == f"enc:{batch}x768x1,dec:{batch}x320x1"
         assert all("tensorrt_profile" not in call.kwargs for call in session.call_args_list)
 
     session.reset_mock()
@@ -349,3 +355,79 @@ def test_use_conv_preprocessors_override() -> None:
         preprocessor_config={"use_numpy_preprocessors": False, "use_conv_preprocessors": True},
     )
     assert manager.use_conv_preprocessors is True
+
+
+def test_decoder_config_only_replaces_decoder_and_joiner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    for role in ("encoder", "decoder", "joint"):
+        (tmp_path / f"v2_rnnt_{role}.onnx").touch()
+    (tmp_path / "v2_vocab.txt").write_text("<blk> 0\n")
+    session = Mock()
+    session.return_value.get_inputs.return_value = [Mock(shape=["batch", 1])]
+    monkeypatch.setattr(rt, "InferenceSession", session)
+
+    cpu = {"providers": ["CPUExecutionProvider"]}
+    cuda: OnnxSessionOptions = {"providers": ["CUDAExecutionProvider"]}
+    load_model("gigaam-v2-rnnt", path=tmp_path, asr_config=cuda, decoder_config={"providers": ["CPUExecutionProvider"]})
+    encoder, decoder, joint = session.call_args_list[:3]
+    assert encoder.kwargs == cuda
+    assert decoder.kwargs == joint.kwargs == cpu
+
+    session.reset_mock()
+    load_model("gigaam-v2-rnnt", path=tmp_path, asr_config=cuda)
+    assert all(call.kwargs == cuda for call in session.call_args_list[:3])
+
+    # Legacy exports have no hidden dimensions. Leave profile selection to the provider.
+    session.reset_mock()
+    manager = Manager(cuda)
+    resolver = create_asr_resolver("gigaam-v2-rnnt", local_dir=tmp_path)
+    manager.create_asr(resolver, decoder_config={"providers": ["TensorrtExecutionProvider"]})
+    decoder, joint = session.call_args_list[2:4]
+    assert decoder.kwargs == joint.kwargs == {"providers": ["TensorrtExecutionProvider"]}
+
+
+def test_decoder_profile_overrides_loader(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    for filename in ("encoder-model.onnx", "decoder_joint-model.onnx"):
+        (tmp_path / filename).touch()
+    (tmp_path / "vocab.txt").write_text("<blk> 0\n")
+    session = Mock()
+    monkeypatch.setattr(rt, "InferenceSession", session)
+    (tmp_path / "config.json").write_text(
+        '{"encoder_hidden_size": 1024, "decoder_layers": 2, "decoder_hidden_size": 640}'
+    )
+    load_model(
+        "nemo-parakeet-tdt-0.6b-v3",
+        path=tmp_path,
+        tensorrt_profile={"max": {"batch": 8}},
+        decoder_config={
+            "providers": [("TensorrtExecutionProvider", {"trt_fp16_enable": False})],
+            "tensorrt_profile": {"min": {"batch": 4}, "opt": {"batch": 4}, "max": {"batch": 16}},
+        },
+    )
+    options = session.call_args_list[1].kwargs["provider_options"][0]
+    assert options["trt_fp16_enable"] is False
+    for point, batch in (("min", 1), ("opt", 4), ("max", 16)):
+        assert options[f"trt_profile_{point}_shapes"] == (
+            f"encoder_outputs:{batch}x1024x1,targets:{batch}x1,target_length:{batch},"
+            f"input_states_1:2x{batch}x640,input_states_2:2x{batch}x640"
+        )
+
+
+def test_kaldi_explicit_decoder_providers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    model = tmp_path / "am"
+    model.mkdir()
+    for role in ("encoder", "decoder", "joiner"):
+        (model / f"{role}.onnx").touch()
+    (model / "tokens.txt").write_text("<blk> 0\n")
+    session = Mock()
+    monkeypatch.setattr(rt, "InferenceSession", session)
+    load_model(
+        "kaldi-rnnt",
+        path=tmp_path,
+        providers=["TensorrtExecutionProvider", "CPUExecutionProvider"],
+        tensorrt_profile={"max": {"batch": 8}},
+        decoder_config={"providers": ["TensorrtExecutionProvider", "CPUExecutionProvider"]},
+        preprocessor_config={"use_numpy_preprocessors": True},
+    )
+    encoder, decoder, joiner = session.call_args_list[:3]
+    assert encoder.kwargs["providers"] == ["CPUExecutionProvider"]
+    assert decoder.kwargs == joiner.kwargs == {"providers": ["TensorrtExecutionProvider", "CPUExecutionProvider"]}

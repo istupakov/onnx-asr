@@ -32,8 +32,9 @@ class GigaamV2Ctc(_AsrWithCtcDecoding, _GigaamV2):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
 
     def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
@@ -76,23 +77,39 @@ _STATE_TYPE = list[npt.NDArray[np.float32]]
 class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
     """GigaAM v2+ RNN-T model implementation."""
 
-    PRED_HIDDEN = 320
-
     def __init__(  # noqa: D107
         self,
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
-        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
-        self._joiner = create_onnx_session(model_files["joint"], onnx_options)
+        self._decoder = create_onnx_session(
+            model_files["decoder"],
+            self.decoder_config,
+            transform_shapes=self._decoder_shapes if self._has_decoder_shapes else None,
+        )
+        self._joiner = create_onnx_session(
+            model_files["joint"],
+            self.decoder_config,
+            transform_shapes=self._joiner_shapes if self._has_decoder_shapes else None,
+        )
 
         # Legacy GigaAM v2/v3 exports only support one recording per decoding step.
         self._single_decoder_batch = any(
             session.get_inputs()[0].shape[0] == 1 for session in (self._decoder, self._joiner)
         )
+
+    def _decoder_shapes(self, batch: int, point: str, **_kwargs: int) -> str:
+        batch = 1 if point == "min" else batch
+        state = f"{self.config['decoder_layers']}x{batch}x{self.config['decoder_hidden_size']}"
+        return f"x:{batch}x1,h.1:{state},c.1:{state}"
+
+    def _joiner_shapes(self, batch: int, point: str, **_kwargs: int) -> str:
+        batch = 1 if point == "min" else batch
+        return f"enc:{batch}x{self.config['encoder_hidden_size']}x1,dec:{batch}x{self.config['decoder_hidden_size']}x1"
 
     @property
     def _max_tokens_per_step(self) -> int:
@@ -117,10 +134,8 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
         return encoder_out.transpose(0, 2, 1), encoder_out_lens.astype(np.int64)
 
     def _create_state(self) -> _STATE_TYPE:
-        return [
-            np.zeros(shape=(1, 1, self.PRED_HIDDEN), dtype=np.float32),
-            np.zeros(shape=(1, 1, self.PRED_HIDDEN), dtype=np.float32),
-        ]
+        shape = (self.config.get("decoder_layers", 1), 1, self.config.get("decoder_hidden_size", 320))
+        return [np.zeros(shape, dtype=np.float32), np.zeros(shape, dtype=np.float32)]
 
     def _decode(
         self, tokens: list[list[int]], states: list[_STATE_TYPE], encoder_out: npt.NDArray[np.float32]
@@ -159,8 +174,9 @@ class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         assert "language_slots" in self.config
         vectors = np.eye(self.LANGUAGE_VECTOR_SIZE, dtype=np.float32)
         self._language_vectors = {code: vectors[slot] for code, slot in self.config["language_slots"].items()}

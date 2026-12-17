@@ -47,6 +47,7 @@ class AsrConfig(TypedDict, total=False):
     max_audio_samples: int
     max_tokens_per_step: int
     max_sequence_length: int
+    encoder_hidden_size: int
     decoder_layers: int
     decoder_hidden_size: int
     language_slots: dict[str, int]
@@ -87,6 +88,7 @@ class BaseAsr(Asr):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
         """Create ASR.
 
@@ -94,6 +96,7 @@ class BaseAsr(Asr):
             model_files: Dict with paths to model files.
             preprocessor_factory: Factory for preprocessor creation.
             onnx_options: Options for onnxruntime InferenceSession.
+            decoder_config: ONNX Runtime session options for decoding.
 
         """
         if "config" in model_files:
@@ -104,6 +107,7 @@ class BaseAsr(Asr):
 
         self._readme = model_files.get("readme")
         self.runtime_config = onnx_options
+        self.decoder_config = onnx_options if decoder_config is None else decoder_config
         self.clamp_encoder_out_lens = False
         self._preprocessor = preprocessor_factory(self._preprocessor_name)
 
@@ -155,8 +159,9 @@ class _AsrWithVocab(BaseAsr):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
 
         if "vocab" in model_files:
             with Path(model_files["vocab"]).open("rt", encoding="utf-8") as f:
@@ -244,6 +249,10 @@ def _concat_batch(parts: Sequence[npt.NDArray[np.float32]], axis: int = 0) -> np
 
 class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
     _single_decoder_batch = False
+
+    @property
+    def _has_decoder_shapes(self) -> bool:
+        return {"encoder_hidden_size", "decoder_layers", "decoder_hidden_size"} <= self.config.keys()
 
     @property
     @abstractmethod

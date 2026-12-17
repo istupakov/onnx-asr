@@ -40,8 +40,9 @@ class _Whisper(BaseAsr):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
 
         with model_files["vocab"].open("rt", encoding="utf-8") as f:
             self._tokens: dict[str, int] = json.load(f)
@@ -150,8 +151,9 @@ class WhisperOrt(_Whisper):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._model = create_onnx_session(model_files["model"], onnx_options)
         self._language_mask = None
         self._vocab_mask = None
@@ -215,11 +217,12 @@ class WhisperHf(_Whisper):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
-        self._decoder = create_onnx_session(model_files["decoder"], onnx_options)
-        self._device_type, self._device_id = get_onnx_device(self._encoder)
+        self._decoder = create_onnx_session(model_files["decoder"], self.decoder_config)
+        self._device_type, self._device_id = get_onnx_device(self._decoder)
         verbatim_tags = [f"[verbatim_{i}]" for i in range(1, 6)]
         self._verbatim_prefix = (
             np.array([self._tokens[tag] for tag in verbatim_tags], dtype=np.int64)

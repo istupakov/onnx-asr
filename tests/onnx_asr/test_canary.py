@@ -31,6 +31,7 @@ def make_model(
     flash: bool,
     alignment: Mock | None = None,
     options: OnnxSessionOptions | None = None,
+    decoder_config: OnnxSessionOptions | None = None,
     layers: int | None = None,
 ) -> NemoConformerAED:
     tokens = [
@@ -63,7 +64,7 @@ def make_model(
             files["alignment"] = tmp_path / "alignment-model.onnx"
             sessions.append(alignment)
         monkeypatch.setattr("onnx_asr.models.nemo.create_onnx_session", Mock(side_effect=sessions))
-    return NemoConformerAED(files, Mock(), options or {})
+    return NemoConformerAED(files, Mock(), options or {}, decoder_config=decoder_config)
 
 
 def encoder_outputs(batch: int) -> tuple[OrtValue, OrtValue]:
@@ -266,3 +267,20 @@ def test_flash_incomplete_timestamps(tmp_path: Path, monkeypatch: pytest.MonkeyP
     decoder.io_binding.return_value.get_outputs.side_effect = [step(16), step(12), step(1)]
     args = encoder_outputs(1)
     assert list(model._decoding(*args, need_timestamps=True)) == [([12], None, [-12], None)]
+
+
+def test_canary_decoder_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
+    sessions = Mock(side_effect=[Mock(), decoder])
+    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", sessions)
+    make_model(
+        tmp_path,
+        monkeypatch,
+        decoder,
+        flash=False,
+        layers=4,
+        options={"providers": ["CUDAExecutionProvider"]},
+        decoder_config={"providers": ["CPUExecutionProvider"]},
+    )
+    encoder, decoder_call = sessions.call_args_list
+    assert encoder.kwargs["providers"] == ["CUDAExecutionProvider"]
+    assert decoder_call.kwargs["providers"] == ["CPUExecutionProvider"]

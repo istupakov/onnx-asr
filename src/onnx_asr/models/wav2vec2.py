@@ -20,8 +20,9 @@ class Wav2Vec2Ctc(_AsrWithCtcDecoding):
         model_files: dict[str, Path],
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._model = create_onnx_session(model_files["model"], onnx_options)
 
     @property

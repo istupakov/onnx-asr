@@ -95,6 +95,7 @@ specific component. Feature extraction also accepts the additional settings in
 | Argument | Scope | Default behavior |
 | --- | --- | --- |
 | [`asr_config`][onnx_asr.load_model(asr_config)] / [`vad_config`][onnx_asr.load_vad(vad_config)] | ASR or VAD model sessions, respectively | Uses the top-level settings with unsupported providers filtered out. A supplied dictionary replaces those settings rather than merging with them. |
+| [`decoder_config`][onnx_asr.load_model(decoder_config)] | Decoding graphs separate from the encoder | Inherits the ASR model settings unless explicitly overridden. |
 | [`preprocessor_config`][onnx_asr.load_model(preprocessor_config)] | Feature extraction backend, worker count, and ONNX session | Inherits session settings when omitted, empty, or containing only preprocessing flags. Any session option replaces the inherited session settings. |
 | [`resampler_config`][onnx_asr.load_model(resampler_config)] | Audio resampling | Uses the top-level settings with unsupported providers filtered out. A supplied dictionary replaces those settings. |
 
@@ -117,7 +118,7 @@ preprocessor_config = {
 }
 ```
 
-For example, run ASR on CUDA while keeping audio preprocessing and resampling on CPU:
+For example, run the encoder on CUDA and the other components on CPU:
 
 ```py
 import onnx_asr
@@ -125,6 +126,7 @@ import onnx_asr
 model = onnx_asr.load_model(
     "nemo-parakeet-tdt-0.6b-v3",
     providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+    decoder_config={"providers": ["CPUExecutionProvider"]},
     preprocessor_config={"providers": ["CPUExecutionProvider"]},
     resampler_config={"providers": ["CPUExecutionProvider"]},
 )
@@ -228,6 +230,9 @@ Missing values come from the mutable, process-wide
 [`TensorRtOptions`][onnx_asr.onnx.TensorRtOptions] defaults. The default maximum
 audio duration is 30 seconds per item unless the session has its own input limits.
 Choose the actual batch size in the recognition or segmentation call.
+
+Generated RNN-T and TDT decoder profiles use a minimum batch size of one
+because recordings finish at different times. They ignore `waveform_len_ms`.
 
 FireRed and MarbleNet derive their TensorRT input limits from the
 [VAD window](usage.md#run-vad-separately). Changing the window does not require
