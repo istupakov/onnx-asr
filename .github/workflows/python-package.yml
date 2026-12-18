@@ -152,7 +152,6 @@ jobs:
           flags: ${{ matrix.os }},python-${{ matrix.python-version }}
 
       - name: Build dist
-        if: ${{ matrix.python-version != '3.14t' }}
         run: uv build
 
   complete:
