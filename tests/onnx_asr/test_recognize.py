@@ -2,7 +2,6 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
-import onnxruntime
 import pytest
 import soundfile as sf
 
@@ -26,10 +25,7 @@ models = [
     "t-tech/t-one",
     "whisper-base",
     "onnx-community/whisper-tiny",
-    pytest.param(
-        "istupakov/canary-180m-flash-onnx",
-        marks=pytest.mark.xfail(onnxruntime.__version__ == "1.18.1", reason="Missing Trilu ONNX operator"),
-    ),
+    "istupakov/canary-180m-flash-onnx",
 ]
 
 

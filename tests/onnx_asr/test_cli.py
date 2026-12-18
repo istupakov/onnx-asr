@@ -2,9 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock
 
-import numpy as np
 import pytest
-import soundfile as sf
 
 from onnx_asr.adapters import SegmentResult
 from onnx_asr.cli import parse_args, run
@@ -56,10 +54,19 @@ def test_cli_forwards_providers_in_priority_order(monkeypatch: pytest.MonkeyPatc
     load_vad.assert_called_once_with("silero", providers=providers)
 
 
-def test_file_not_found_error(args_list: list[str]) -> None:
+def test_file_not_found_error(args_list: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing_audio(filename: Path) -> str:
+        raise FileNotFoundError(filename)
+
     args = parse_args(args_list)
-    args.model_path = None
-    with pytest.raises(FileNotFoundError):
+    results = (missing_audio(filename) for filename in args.filename)
+    model = Mock()
+    model.recognize.return_value = results
+    model.with_vad.return_value.recognize.return_value = results
+    monkeypatch.setattr("onnx_asr.cli.onnx_asr.load_model", Mock(return_value=model))
+    monkeypatch.setattr("onnx_asr.cli.onnx_asr.load_vad", Mock())
+
+    with pytest.raises(FileNotFoundError, match=r"test1\.wav"):
         run(args)
 
 
@@ -84,15 +91,20 @@ def test_cli_forwards_channel(
         model.recognize.assert_called_once_with(args.filename, language="en", channel=channel)
 
 
-def test_cli_run(args_list: list[str]) -> None:
+def test_cli_run(args_list: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     args = parse_args(args_list)
-    args.model_path = None
-
-    rng = np.random.default_rng(0)
-    for file in args.filename:
-        sf.write(file, rng.random((16_000), dtype=np.float32), 16_000)
+    model = Mock()
+    model.recognize.return_value = iter(("first", "second"))
+    model.with_vad.return_value.recognize.return_value = iter(
+        [(0, SegmentResult(0, 0.5, "first")), (1, SegmentResult(0.5, 1, "second"))]
+    )
+    monkeypatch.setattr("onnx_asr.cli.onnx_asr.load_model", Mock(return_value=model))
+    monkeypatch.setattr("onnx_asr.cli.onnx_asr.load_vad", Mock())
 
     run(args)
+
+    expected = "[  0.0,   0.5]: first\n\n[  0.5,   1.0]: second\n\n" if args.vad else "first\nsecond\n"
+    assert capsys.readouterr().out == expected
 
 
 @pytest.mark.parametrize(
