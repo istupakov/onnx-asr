@@ -44,7 +44,8 @@ class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
     use_conv_preprocessors: bool | None
     """Use convolution instead of the standard STFT operator in ONNX preprocessors.
 
-    None selects the convolution-based graph. This option has no effect on NumPy preprocessors.
+    None selects the convolution-based graph except for automatic FireRed preprocessing
+    on TensorRT without CUDA. This option has no effect on NumPy preprocessors.
     """
 
 
@@ -70,9 +71,9 @@ class Manager:
                 if any, or the ONNX Runtime default (CPU).
                 Prefer an explicit provider list: providers selected in `sess_options`
                 bypass automatic provider filtering and TensorRT shape profiles.
-            preprocessor_config: Preprocessing flags and session options. Flags
-                alone retain the default session settings; explicit session
-                options replace them.
+            preprocessor_config: Preprocessing flags and session options. Automatic
+                selection skips both TensorRT providers when CUDA is listed.
+                Explicit session options replace the default session settings.
             resampler_config: Session options for resampling. If omitted, use the
                 default session settings, excluding TensorRT providers.
 
@@ -106,16 +107,18 @@ class Manager:
             and not has_session_providers
         )
 
+        prefer_cuda = self._preprocessor_is_automatic and "CUDAExecutionProvider" in get_onnx_providers(
+            self.default_onnx_config
+        )
         self.preprocessor_config = preprocessor_options or update_onnx_providers(
             self.default_onnx_config,
             new_options={"TensorrtExecutionProvider": {"trt_fp16_enable": False}},
+            excluded_providers=TensorRtOptions.get_provider_names() if prefer_cuda else None,
         )
 
-        preprocessor_providers = get_onnx_providers(self.preprocessor_config)
         if self.use_numpy_preprocessors is None:
-            self.use_numpy_preprocessors = (
-                not preprocessor_providers or preprocessor_providers[0] == "CPUExecutionProvider"
-            )
+            providers = get_onnx_providers(self.preprocessor_config)
+            self.use_numpy_preprocessors = not providers or providers[0] == "CPUExecutionProvider"
         if self.use_conv_preprocessors is None:
             self.use_conv_preprocessors = self.use_numpy_preprocessors is False
 
@@ -141,11 +144,11 @@ class Manager:
         else:
             use_conv = self.use_conv_preprocessors
             if (
-                name == "firered"
-                and self._preprocessor_is_automatic
-                and get_onnx_providers(self.preprocessor_config)[:1] == ["TensorrtExecutionProvider"]
+                self._preprocessor_is_automatic
+                and name == "kaldi_povey"
+                and get_onnx_providers(self.preprocessor_config)[0] in TensorRtOptions.get_provider_names()
             ):
-                # TensorRT's TF32 convolution can distort FireRed features.
+                # TensorRT Conv can shift or merge FireRed speech segments.
                 use_conv = False
             preprocessor = OnnxPreprocessor(
                 f"{name}_conv" if use_conv else name,

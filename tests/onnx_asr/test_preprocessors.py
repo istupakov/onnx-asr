@@ -3,7 +3,21 @@ import onnxruntime as rt
 import pytest
 
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
-from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
+from onnx_asr.preprocessors.preprocessor import IdentityPreprocessor, OnnxPreprocessor, ScaledPreprocessor
+
+
+def test_scaled_preprocessor() -> None:
+    waveforms = np.array([[-1, 0.5], [0.25, 0]], dtype=np.float32)
+    lengths = np.array([2, 1], dtype=np.int64)
+    original = waveforms.copy()
+    preprocessor = ScaledPreprocessor(IdentityPreprocessor(), 32768.0)
+
+    features, feature_lengths = preprocessor(waveforms, lengths)
+
+    assert features.dtype == np.float32
+    np.testing.assert_array_equal(features, [[-32768, 16384], [8192, 0]])
+    np.testing.assert_array_equal(feature_lengths, lengths)
+    np.testing.assert_array_equal(waveforms, original)
 
 
 @pytest.mark.parametrize(
@@ -11,9 +25,9 @@ from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor
     [
         ("gigaam_v2", 3e-3),
         ("gigaam_v4", 3e-3),
-        ("kaldi", 5e-4),
-        ("wespeaker", 5e-4),
-        ("firered", 5e-4),
+        ("kaldi_vosk", 5e-4),
+        ("kaldi_hamming", 5e-4),
+        ("kaldi_povey", 5e-4),
         ("nemo64", 5e-4),
         ("nemo80", 5e-4),
         ("nemo80_vad", 5e-4),

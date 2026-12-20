@@ -30,7 +30,7 @@ class WespeakerEmbeddings(SpeakerEmbedding):
 
         """
         self._model = create_onnx_session(model_files["model"], onnx_options)
-        self._preprocessor = preprocessor_factory("wespeaker")
+        self._preprocessor = preprocessor_factory("kaldi_hamming")
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:

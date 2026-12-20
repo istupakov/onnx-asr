@@ -70,18 +70,42 @@ def test_load_vad_keeps_explicit_tensorrt_for_export_variant(
     assert session.call_args.kwargs["providers"] == providers
 
 
-@pytest.mark.parametrize(
-    ("providers", "use_conv", "graph_name"),
-    [
-        (["TensorrtExecutionProvider", "CUDAExecutionProvider"], None, "firered"),
-        (["TensorrtExecutionProvider"], True, "firered_conv"),
-        (["CUDAExecutionProvider", "TensorrtExecutionProvider"], None, "firered_conv"),
-        (["NvTensorRTRTXExecutionProvider"], None, "firered_conv"),
-    ],
-)
+@pytest.mark.parametrize("provider", ["TensorrtExecutionProvider", "NvTensorRTRTXExecutionProvider"])
+def test_preprocessors_prefer_cuda(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
+    providers = [provider, "CUDAExecutionProvider", "CPUExecutionProvider"]
+    manager = Manager({"providers": providers, "provider_options": [{}, {"device_id": 1}, {}]})
+    preprocessor = Mock()
+    monkeypatch.setattr("onnx_asr.manager.OnnxPreprocessor", preprocessor)
+
+    assert manager.default_onnx_config["providers"] == providers
+    for name in ("kaldi_povey", "kaldi_hamming", "kaldi_vosk", "nemo80", "gigaam_v4", "ten", "whisper80"):
+        manager._create_preprocessor(name)
+        graph, options = preprocessor.call_args.args
+        assert graph == f"{name}_conv"
+        assert options["providers"] == providers[1:]
+        assert options["provider_options"] == [{"device_id": 1}, {}]
+
+
+@pytest.mark.parametrize("provider", ["TensorrtExecutionProvider", "NvTensorRTRTXExecutionProvider"])
+@pytest.mark.parametrize("fallback", [[], ["CPUExecutionProvider"]])
+def test_firered_tensorrt_stft(monkeypatch: pytest.MonkeyPatch, provider: str, fallback: list[str]) -> None:
+    providers = [provider, *fallback]
+    manager = Manager({"providers": providers})
+    preprocessor = Mock()
+    monkeypatch.setattr("onnx_asr.manager.OnnxPreprocessor", preprocessor)
+    for name in ("kaldi_povey", "kaldi_hamming", "kaldi_vosk", "nemo80", "gigaam_v4", "ten", "whisper80"):
+        manager._create_preprocessor(name)
+        graph, options = preprocessor.call_args.args
+        assert graph == (name if name == "kaldi_povey" else f"{name}_conv")
+        assert options["providers"] == providers
+
+
+@pytest.mark.parametrize("provider", ["TensorrtExecutionProvider", "NvTensorRTRTXExecutionProvider"])
+@pytest.mark.parametrize("use_conv", [None, True, False])
 def test_firered_preprocessor_graph(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, providers: list[str], use_conv: bool | None, graph_name: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider: str, use_conv: bool | None
 ) -> None:
+    providers = [provider, "CUDAExecutionProvider"]
     (tmp_path / "model.onnx").touch()
     session = Mock()
     monkeypatch.setattr(rt, "InferenceSession", session)
@@ -96,8 +120,8 @@ def test_firered_preprocessor_graph(
     )
 
     assert session.call_args.kwargs["providers"] == providers
-    assert preprocessor.call_args.args[0] == graph_name
-    assert preprocessor.call_args.args[1]["providers"] == providers
+    assert preprocessor.call_args.args[0] == ("kaldi_povey" if use_conv is False else "kaldi_povey_conv")
+    assert preprocessor.call_args.args[1]["providers"] == (providers if use_conv is not None else providers[1:])
 
 
 def test_loaders_forward_tensorrt_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

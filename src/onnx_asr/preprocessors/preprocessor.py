@@ -76,6 +76,21 @@ class OnnxPreprocessor:
         return features, features_lens
 
 
+class ScaledPreprocessor:
+    """Scale input samples before extracting features."""
+
+    def __init__(self, preprocessor: Preprocessor, scale: float):
+        """Wrap a preprocessor with a fixed waveform multiplier."""
+        self.preprocessor = preprocessor
+        self._scale = scale
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Convert scaled waveforms to model features."""
+        return self.preprocessor(waveforms * self._scale, waveforms_lens)
+
+
 class ConcurrentPreprocessor:
     """Concurrent preprocessor implementation."""
 

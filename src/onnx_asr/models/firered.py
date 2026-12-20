@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
-from onnx_asr.preprocessors.preprocessor import PreprocessorFactory
+from onnx_asr.preprocessors.preprocessor import PreprocessorFactory, ScaledPreprocessor
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import WindowedVad
 
@@ -33,7 +33,9 @@ class FireRedVad(WindowedVad):
         self._model = create_onnx_session(
             model_files["model"], onnx_options, transform_shapes=self._encoder_shapes, waveform_samples=waveform_samples
         )
-        self._preprocessor = preprocessor_factory("firered", waveform_samples=waveform_samples)
+        self._preprocessor = ScaledPreprocessor(
+            preprocessor_factory("kaldi_povey", waveform_samples=waveform_samples), 32768.0
+        )
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:

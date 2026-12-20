@@ -31,9 +31,9 @@ def create_preprocessors(*, conv: bool = False) -> dict[str, onnxscript.OnnxFunc
     return {
         "gigaam_v2": gigaam.create_preprocessor("v2", conv=conv),
         "gigaam_v4": gigaam.create_preprocessor("v4", conv=conv),
-        "kaldi": kaldi.create_preprocessor("kaldi", conv=conv),
-        "wespeaker": kaldi.create_preprocessor("wespeaker", conv=conv),
-        "firered": kaldi.create_preprocessor("firered", conv=conv),
+        "kaldi_vosk": kaldi.create_preprocessor("kaldi_vosk", conv=conv),
+        "kaldi_hamming": kaldi.create_preprocessor("kaldi_hamming", conv=conv),
+        "kaldi_povey": kaldi.create_preprocessor("kaldi_povey", conv=conv),
         "nemo64": nemo.create_preprocessor(64, conv=conv),
         "nemo80": nemo.create_preprocessor(80, conv=conv),
         "nemo80_vad": nemo.create_preprocessor(80, conv=conv, vad=True),
@@ -69,8 +69,8 @@ def save_fbanks(preprocessors_dir: Path) -> None:
     fbanks = {
         "gigaam_v2": gigaam.melscale_fbanks_v2,
         "gigaam_v4": gigaam.melscale_fbanks_v4,
-        "kaldi": kaldi.kaldi_mel_banks,
-        "wespeaker": kaldi.wespeaker_mel_banks,
+        "kaldi_vosk": kaldi.vosk_mel_banks,
+        "kaldi_full_band": kaldi.full_band_mel_banks,
         "nemo64": nemo.melscale_fbanks64,
         "nemo80": nemo.melscale_fbanks80,
         "nemo128": nemo.melscale_fbanks128,
