@@ -59,6 +59,7 @@ class AsrConfig(TypedDict, total=False):
     decoder_hidden_size: int
     language_slots: dict[str, int]
     default_language: str
+    textnorm: dict[str, int]
     median_filter_width: int
     alignment_heads: list[list[int]]
 
@@ -247,19 +248,29 @@ class _AsrWithCtcDecoding(_AsrWithDecoding):
         assert encoder_out.shape[1] >= max(encoder_out_lens)
 
         batch_tokens = encoder_out.argmax(axis=-1)
-        batch_mask = np.arange(batch_tokens.shape[1])[None, :] < encoder_out_lens[:, None]
-        batch_end_mask = np.arange(batch_tokens.shape[1])[None, :] + 1 == encoder_out_lens[:, None]
-        batch_mask &= batch_tokens != self._blank_idx
         batch_logprobs = np.take_along_axis(encoder_out, batch_tokens[:, :, None], axis=-1).squeeze(axis=-1)
-        batch_logprobs = np.where(batch_mask, batch_logprobs, 0.0)
-        batch_end_mask |= np.diff(batch_tokens, axis=-1, append=self._blank_idx) != 0
-        batch_end_mask &= batch_mask
-        batch_mask &= np.diff(batch_tokens, axis=-1, prepend=self._blank_idx) != 0
-        for i in range(encoder_out.shape[0]):
-            mask = batch_mask[i]
-            idx = np.flatnonzero(mask)
-            end_idx = np.flatnonzero(batch_end_mask[i]) + 1
-            yield batch_tokens[i][mask], idx, np.add.reduceat(batch_logprobs[i], idx), end_idx
+        return _ctc_decode(batch_tokens, batch_logprobs, encoder_out_lens, self._blank_idx)
+
+
+def _ctc_decode(
+    batch_tokens: npt.NDArray[np.int64],
+    batch_logprobs: npt.NDArray[np.float32],
+    lengths: npt.NDArray[np.int64],
+    blank_idx: int,
+) -> Iterator[tuple[Iterable[int], Iterable[int], Iterable[float], Iterable[int]]]:
+    """Collapse frame predictions and sum log probabilities over each nonblank run."""
+    batch_mask = np.arange(batch_tokens.shape[1])[None, :] < lengths[:, None]
+    batch_end_mask = np.arange(batch_tokens.shape[1])[None, :] + 1 == lengths[:, None]
+    batch_mask &= batch_tokens != blank_idx
+    batch_logprobs = np.where(batch_mask, batch_logprobs, 0.0)
+    batch_end_mask |= np.diff(batch_tokens, axis=-1, append=blank_idx) != 0
+    batch_end_mask &= batch_mask
+    batch_mask &= np.diff(batch_tokens, axis=-1, prepend=blank_idx) != 0
+    for i in range(batch_tokens.shape[0]):
+        mask = batch_mask[i]
+        idx = np.flatnonzero(mask)
+        end_idx = np.flatnonzero(batch_end_mask[i]) + 1
+        yield batch_tokens[i][mask], idx, np.add.reduceat(batch_logprobs[i], idx), end_idx
 
 
 def _concat_batch(parts: Sequence[npt.NDArray[np.float32]], axis: int = 0) -> npt.NDArray[np.float32]:

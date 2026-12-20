@@ -123,22 +123,8 @@ depend on the model. Models without language selection ignore `language`.
 For models with language selection, an unrecognized code raises
 [`LanguageNotSupportedError`][onnx_asr.utils.LanguageNotSupportedError].
 
-=== "Whisper"
-
-    Whisper detects the language by default:
-
-    ```py
-    import onnx_asr
-
-    model = onnx_asr.load_model("whisper-base")
-    print(model.recognize("test.wav"))
-    ```
-
-    To select English explicitly:
-
-    ```py
-    print(model.recognize("test.wav", language="en"))
-    ```
+Use `model.with_timestamps().recognize(...)` to get a result whose `language`
+property reports the detected or configured speech language when available.
 
 === "Canary"
 
@@ -162,6 +148,9 @@ For models with language selection, an unrecognized code raises
     print(model.recognize("french.wav", language="fr", target_language="en"))
     ```
 
+    `result.language` gives the source language. For translations,
+    `result.metadata["target_language"]` gives the output language.
+
 === "GigaAM Multilingual v2"
 
     GigaAM Multilingual v2 detects the language by default (`"auto"`):
@@ -180,24 +169,78 @@ For models with language selection, an unrecognized code raises
     print(model.recognize("test.wav", language="ru-en"))
     ```
 
-With `with_timestamps()`, `result.language` gives the detected or configured speech
-language when available. Whisper reports the detected or selected language.
-Canary reports the source language (English by default) and adds
-`result.metadata["target_language"]` when translating to another language.
-GigaAM Multilingual v2 reports a single selected language and returns `None`
-for `"auto"` or a combination such as `"ru-en"`.
+    `result.language` gives the selected language code or `None` for `"auto"`
+    and combinations such as `"ru-en"`.
 
-### Punctuation and capitalization
+=== "SenseVoice"
 
-Punctuation and capitalization depend on the model. Canary accepts
-[`pnc`][onnx_asr.adapters.AsrAdapter.recognize(pnc)] in `recognize()`: pass
-`pnc=True` to `recognize()` to enable both, or `pnc=False` to disable both.
-Omit `pnc` to use the model default. This option is specific to Canary.
+    SenseVoice detects the language by default (`"auto"`). To select a language,
+    pass `"zh"`, `"en"`, `"yue"`, `"ja"`, or `"ko"`.
 
-Canary passes `itn` (inverse text normalization) and `pnc` to the decoder
-independently. By default, `itn` is off. To request digits for spoken numbers
-on Canary 1B v2, try `model.recognize("test.wav", pnc=False, itn=True)`.
-On Canary 180M Flash, `itn=True` can cause repeated characters or truncated output.
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("istupakov/sensevoice-small-onnx")
+    result = model.with_timestamps().recognize("test.wav")
+    print(result.text, result.language)
+    ```
+
+    `result.language` gives the model's prediction or `None` for `nospeech`.
+
+=== "Whisper"
+
+    Whisper detects the language by default:
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("whisper-base")
+    print(model.recognize("test.wav"))
+    ```
+
+    To select English explicitly:
+
+    ```py
+    print(model.recognize("test.wav", language="en"))
+    ```
+
+    `result.language` gives the detected or explicitly selected language.
+
+### Text formatting
+
+Use [`pnc`][onnx_asr.adapters.AsrAdapter.recognize(pnc)] to control punctuation
+and capitalization. [`itn`][onnx_asr.adapters.AsrAdapter.recognize(itn)] controls
+inverse text normalization, which can turn spoken numbers such as "fifty" into "50".
+
+=== "Canary"
+
+    Canary defaults to `pnc=True` and `itn=False`. It passes the two settings
+    independently to the decoder. Use `pnc=False` to request lowercase text
+    without punctuation.
+
+    On Canary 1B v2, try `pnc=False` together with `itn=True` to get digits
+    for spoken numbers. The output may still include punctuation and capitals.
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("nemo-canary-1b-v2")
+    print(model.recognize("test.wav", pnc=False, itn=True))
+    ```
+
+    On Canary 180M Flash, `itn=True` can cause repeated characters or truncated output.
+
+=== "SenseVoice"
+
+    SenseVoice enables inverse text normalization by default (`itn=True`).
+    To keep numbers as words, pass `itn=False`. SenseVoice ignores `pnc`.
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("istupakov/sensevoice-small-onnx")
+    print(model.recognize("test.wav", itn=False))
+    ```
 
 ### Timestamps and log probabilities
 

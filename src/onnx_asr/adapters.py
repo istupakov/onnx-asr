@@ -59,7 +59,7 @@ class RecognizeOptions(TypedDict, total=False):
     """Options for ASR recognition."""
 
     language: str | None
-    """Speech language for Whisper, Canary, and GigaAM Multilingual v2. None uses the model's default behavior."""
+    """Speech language for Whisper, Canary, SenseVoice, and GigaAM Multilingual v2. None uses the model default."""
     target_language: str | None
     """Output language for Canary. Defaults to the input language or the model default."""
     pnc: Literal["pnc", "nopnc"] | bool | None

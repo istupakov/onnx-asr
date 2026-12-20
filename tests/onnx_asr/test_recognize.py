@@ -26,6 +26,7 @@ models = [
     "whisper-base",
     "onnx-community/whisper-tiny",
     "istupakov/canary-180m-flash-onnx",
+    "istupakov/sensevoice-small-onnx",
 ]
 
 

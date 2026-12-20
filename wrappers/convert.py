@@ -1,4 +1,4 @@
-"""Convert NeMo and GigaAM to INT8 or mixed FP16, and Whisper ORT to mixed FP16."""
+"""Convert NeMo, GigaAM and SenseVoice to INT8 or mixed FP16, and Whisper ORT to mixed FP16."""
 
 import argparse
 import json
@@ -24,7 +24,7 @@ def _sources(directory: Path, kind: str) -> list[Path]:
         ]
     ctc = directory / "model.onnx"
     rnnt = [directory / "encoder-model.onnx", directory / "decoder_joint-model.onnx"]
-    if kind == "nemo-conformer-ctc":
+    if kind in ("nemo-conformer-ctc", "sensevoice"):
         return [ctc]
     if kind in ("nemo-conformer-rnnt", "nemo-conformer-tdt"):
         return rnnt
