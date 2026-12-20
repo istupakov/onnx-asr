@@ -130,8 +130,10 @@ def _compact_weights(graph: onnx.GraphProto) -> None:
 
 
 def convert_int8(source: Path, target: Path, *, kind: str) -> None:
-    """Quantize MatMul per channel and keep the original RNN-T head formats."""
+    """Quantize MatMul and transducer LSTM weights per channel."""
     ops = ["MatMul"]
+    if source.stem == "decoder_joint-model":
+        ops.append("LSTM")
     with TemporaryDirectory() as tmp:
         prepared = Path(tmp) / source.name
         if kind == "nemo-conformer-aed" and source.stem != "decoder-model":
