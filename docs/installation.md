@@ -6,6 +6,8 @@ Install onnx-asr for CPU inference with automatic model downloads from Hugging F
 
 === "pip"
 
+    [![PyPI](https://img.shields.io/pypi/v/onnx-asr)](https://pypi.org/project/onnx-asr)
+
     Install the latest release from [PyPI](https://pypi.org/project/onnx-asr/):
 
     ```sh
@@ -20,6 +22,8 @@ Install onnx-asr for CPU inference with automatic model downloads from Hugging F
 
 === "uv"
 
+    [![PyPI](https://img.shields.io/pypi/v/onnx-asr)](https://pypi.org/project/onnx-asr)
+
     Install the latest release from [PyPI](https://pypi.org/project/onnx-asr/):
 
     ```sh
@@ -30,6 +34,16 @@ Install onnx-asr for CPU inference with automatic model downloads from Hugging F
 
     ```sh
     uv pip install "onnx-asr[cpu,hub] @ git+https://github.com/istupakov/onnx-asr"
+    ```
+
+=== "conda-forge"
+
+    [![Conda](https://img.shields.io/conda/vn/conda-forge/onnx-asr)](https://anaconda.org/conda-forge/onnx-asr)
+
+    The conda-forge package is maintained by the community. Install `huggingface_hub` alongside it to download models automatically.
+
+    ```sh
+    conda install -c conda-forge onnx-asr huggingface_hub
     ```
 
 After installation, load a model to check that onnx-asr is working. This example downloads Parakeet on the first run and loads it on the CPU:
@@ -59,6 +73,10 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
 
 === "NVIDIA RTX GPU"
 
+    [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
+    [![onnxruntime-ep-nv-tensorrt-rtx version](https://img.shields.io/pypi/v/onnxruntime-ep-nv-tensorrt-rtx?label=onnxruntime-ep-nv-tensorrt-rtx)](https://pypi.org/project/onnxruntime-ep-nv-tensorrt-rtx/)
+    [![onnxruntime-ep-nv-tensorrt-rtx-cu12 version](https://img.shields.io/pypi/v/onnxruntime-ep-nv-tensorrt-rtx-cu12?label=onnxruntime-ep-nv-tensorrt-rtx-cu12)](https://pypi.org/project/onnxruntime-ep-nv-tensorrt-rtx-cu12/)
+
     Use the standalone TensorRT RTX plugin to run models on NVIDIA RTX 30-series or newer GPUs. It bundles the TensorRT RTX runtime and works with the standard `onnxruntime` package. Install both with onnx-asr:
 
     ```sh
@@ -86,6 +104,8 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     On WSL2, the plugin may not detect the GPU. See [NVIDIA/TensorRT-RTX-EP-ABI#13](https://github.com/NVIDIA/TensorRT-RTX-EP-ABI/issues/13). If this happens, try CUDA or standard TensorRT in the **NVIDIA GPU** tab.
 
 === "NVIDIA GPU"
+
+    [![onnxruntime-gpu version](https://img.shields.io/pypi/v/onnxruntime-gpu?label=onnxruntime-gpu)](https://pypi.org/project/onnxruntime-gpu/)
 
     **CUDA.** If the compatible CUDA and cuDNN libraries are already installed:
 
@@ -133,6 +153,9 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
 
 === "macOS"
 
+    [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
+    [![onnxruntime-ep-mlx version](https://img.shields.io/pypi/v/onnxruntime-ep-mlx?label=onnxruntime-ep-mlx)](https://pypi.org/project/onnxruntime-ep-mlx/)
+
     **CoreML.** The standard macOS wheel includes `CoreMLExecutionProvider`.
 
     ```sh
@@ -166,6 +189,8 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
 
 === "Windows GPU"
 
+    [![onnxruntime-windowsml version](https://img.shields.io/pypi/v/onnxruntime-windowsml?label=onnxruntime-windowsml)](https://pypi.org/project/onnxruntime-windowsml/)
+
     Use [Windows ML](https://onnxruntime.ai/docs/get-started/with-windows.html) for DirectML on Windows:
 
     ```sh
@@ -181,6 +206,9 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     ```
 
 === "WebGPU"
+
+    [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
+    [![onnxruntime-ep-webgpu version](https://img.shields.io/pypi/v/onnxruntime-ep-webgpu?label=onnxruntime-ep-webgpu)](https://pypi.org/project/onnxruntime-ep-webgpu/)
 
     The [WebGPU plugin](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html) requires a GPU and driver that support Direct3D 12 or Vulkan on Windows, Vulkan on Linux, or Metal on macOS. Linux also requires a Vulkan loader.
 
@@ -201,6 +229,9 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     ```
 
 === "OpenVINO"
+
+    [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
+    [![onnxruntime-ep-openvino version](https://img.shields.io/pypi/v/onnxruntime-ep-openvino?label=onnxruntime-ep-openvino)](https://pypi.org/project/onnxruntime-ep-openvino/)
 
     Use the [OpenVINO plugin](https://onnxruntime.ai/docs/execution-providers/OpenVINO-ExecutionProvider.html) to run models on Intel CPUs, GPUs, or NPUs on x86-64 systems running Windows or Linux.
 
@@ -224,6 +255,9 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     ```
 
 === "Qualcomm Snapdragon"
+
+    [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
+    [![onnxruntime-qnn version](https://img.shields.io/pypi/v/onnxruntime-qnn?label=onnxruntime-qnn)](https://pypi.org/project/onnxruntime-qnn/)
 
     Install the [QNN plugin](https://github.com/onnxruntime/onnxruntime-qnn/blob/main/docs/execution_providers/QNN-ExecutionProvider.md) alongside ONNX Runtime.
 
@@ -250,15 +284,12 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
 
     Choose a package for your hardware and follow the linked setup instructions. Install it alongside `onnx-asr[hub]` for automatic model downloads.
 
-    | Package | Provider | Hardware | Status |
-    |---|---|---|---|
-    | [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) | `MIGraphXExecutionProvider` | AMD GPUs | Current |
-    | [`onnxruntime-cann`](https://onnxruntime.ai/docs/execution-providers/community-maintained/CANN-ExecutionProvider.html) | `CANNExecutionProvider` | Huawei Ascend NPUs | Current |
-    | [`onnxruntime-rocm`](https://onnxruntime.ai/docs/execution-providers/ROCm-ExecutionProvider.html) | `ROCMExecutionProvider` | AMD GPUs | Legacy; use [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) |
-    | [`onnxruntime-directml`](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html) | `DmlExecutionProvider` | Windows GPUs | Maintenance mode; prefer [`onnxruntime-windowsml`](https://onnxruntime.ai/docs/get-started/with-windows.html) for new installations |
-    | [`onnxruntime-trt-rtx`](https://pypi.org/project/onnxruntime-trt-rtx/) | `NvTensorRTRTXExecutionProvider` | NVIDIA RTX GPUs | Legacy; use [`onnxruntime-ep-nv-tensorrt-rtx`](https://nvidia.github.io/TensorRT-RTX-EP-ABI/installation.html) |
-    | [`onnxruntime-webgpu`](https://pypi.org/project/onnxruntime-webgpu/) | `WebGpuExecutionProvider` | WebGPU-capable GPUs | Legacy; use [`onnxruntime-ep-webgpu`](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html) |
-    | [`onnxruntime-openvino`](https://onnxruntime.ai/docs/execution-providers/OpenVINO-ExecutionProvider.html#legacy-ep-deprecated) | `OpenVINOExecutionProvider` | Intel CPUs, GPUs, and NPUs | Legacy; use [`onnxruntime-ep-openvino`](https://onnxruntime.ai/docs/execution-providers/OpenVINO-ExecutionProvider.html) |
+    | Package | Provider | Hardware | Status | PyPI |
+    |---|---|---|---|---|
+    | [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) | `MIGraphXExecutionProvider` | AMD GPUs | Current | [![onnxruntime-migraphx version](https://img.shields.io/pypi/v/onnxruntime-migraphx?label=onnxruntime-migraphx)](https://pypi.org/project/onnxruntime-migraphx/) |
+    | [`onnxruntime-cann`](https://onnxruntime.ai/docs/execution-providers/community-maintained/CANN-ExecutionProvider.html) | `CANNExecutionProvider` | Huawei Ascend NPUs | Current | [![onnxruntime-cann version](https://img.shields.io/pypi/v/onnxruntime-cann?label=onnxruntime-cann)](https://pypi.org/project/onnxruntime-cann/) |
+    | [`onnxruntime-rocm`](https://onnxruntime.ai/docs/execution-providers/ROCm-ExecutionProvider.html) | `ROCMExecutionProvider` | AMD GPUs | Legacy; use [`onnxruntime-migraphx`](https://onnxruntime.ai/docs/execution-providers/MIGraphX-ExecutionProvider.html) | [![onnxruntime-rocm version](https://img.shields.io/pypi/v/onnxruntime-rocm?label=onnxruntime-rocm)](https://pypi.org/project/onnxruntime-rocm/) |
+    | [`onnxruntime-directml`](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html) | `DmlExecutionProvider` | Windows GPUs | Maintenance mode; prefer [`onnxruntime-windowsml`](https://onnxruntime.ai/docs/get-started/with-windows.html) for new installations | [![onnxruntime-directml version](https://img.shields.io/pypi/v/onnxruntime-directml?label=onnxruntime-directml)](https://pypi.org/project/onnxruntime-directml/) |
 
 ## Requirements
 

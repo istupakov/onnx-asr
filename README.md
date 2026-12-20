@@ -1,21 +1,15 @@
 # ONNX ASR
 
 [![PyPI](https://img.shields.io/pypi/v/onnx-asr)](https://pypi.org/project/onnx-asr)
-[![Conda](https://img.shields.io/conda/vn/conda-forge/onnx-asr)](https://anaconda.org/conda-forge/onnx-asr)
 [![Python](https://img.shields.io/pypi/pyversions/onnx-asr)](https://pypi.org/project/onnx-asr)
 [![Downloads](https://img.shields.io/pypi/dm/onnx-asr)](https://pypistats.org/packages/onnx-asr)
 [![Typing](https://img.shields.io/pypi/types/onnx-asr)](https://pypi.org/project/onnx-asr)
 [![License](https://img.shields.io/pypi/l/onnx-asr)](https://github.com/istupakov/onnx-asr/blob/main/LICENSE)<br>
-[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue?logo=zensical&logoColor=FFA656)](https://istupakov.github.io/onnx-asr/)
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue?logo=zensical)](https://istupakov.github.io/onnx-asr/)
 [![Models](https://img.shields.io/badge/models-Hugging%20Face-blue?logo=huggingface)](https://huggingface.co/collections/istupakov/onnx-asr)
-[![mypy](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
-[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
-[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![CI](https://img.shields.io/github/actions/workflow/status/istupakov/onnx-asr/python-package.yml?label=CI&logo=github)](https://github.com/istupakov/onnx-asr/actions/workflows/python-package.yml)
 [![Codecov](https://img.shields.io/codecov/c/github/istupakov/onnx-asr?logo=codecov)](https://codecov.io/github/istupakov/onnx-asr)
-<!-- TODO: Enable once OpenSSF Scorecard results are available.
 [![Scorecard](https://img.shields.io/ossf-scorecard/github.com/istupakov/onnx-asr?label=scorecard)](https://scorecard.dev/viewer/?uri=github.com/istupakov/onnx-asr)
--->
 
 **onnx-asr** is a Python package for Automatic Speech Recognition using ONNX models. It's a lightweight, fast, and easy-to-use pure Python package with minimal dependencies (no need for PyTorch, Transformers, or FFmpeg):
 
