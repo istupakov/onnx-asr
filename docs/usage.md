@@ -180,12 +180,24 @@ For models with language selection, an unrecognized code raises
     print(model.recognize("test.wav", language="ru-en"))
     ```
 
+With `with_timestamps()`, `result.language` gives the detected or configured speech
+language when available. Whisper reports the detected or selected language.
+Canary reports the source language (English by default) and adds
+`result.metadata["target_language"]` when translating to another language.
+GigaAM Multilingual v2 reports a single selected language and returns `None`
+for `"auto"` or a combination such as `"ru-en"`.
+
 ### Punctuation and capitalization
 
 Punctuation and capitalization depend on the model. Canary accepts
 [`pnc`][onnx_asr.adapters.AsrAdapter.recognize(pnc)] in `recognize()`: pass
 `pnc=True` to `recognize()` to enable both, or `pnc=False` to disable both.
 Omit `pnc` to use the model default. This option is specific to Canary.
+
+Canary passes `itn` (inverse text normalization) and `pnc` to the decoder
+independently. By default, `itn` is off. To request digits for spoken numbers
+on Canary 1B v2, try `model.recognize("test.wav", pnc=False, itn=True)`.
+On Canary 180M Flash, `itn=True` can cause repeated characters or truncated output.
 
 ### Timestamps and log probabilities
 

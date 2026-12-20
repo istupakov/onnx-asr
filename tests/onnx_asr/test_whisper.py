@@ -101,7 +101,7 @@ def test_whisper_hf_crisper_verbatim(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     results = asr.recognize_batch(np.zeros((2, 8), dtype=np.float32), np.full(2, 8, dtype=np.int64))
 
-    assert [result.text for result in results] == ["", "[UH]"]
+    assert [(result.text, result.language) for result in results] == [("", "en"), ("[UH]", "de")]
     detection, transcription, _ = [call.args[0] for call in decode.call_args_list]
     np.testing.assert_array_equal(detection, [[0], [0]])
     np.testing.assert_array_equal(transcription, [[7, 8, 9, 10, 11, 0, 1, 4, 5], [7, 8, 9, 10, 11, 0, 3, 4, 5]])
@@ -143,6 +143,7 @@ def test_whisper_ort_token_masks(mask_inputs: str, tmp_path: Path, monkeypatch: 
         asr.recognize_batch(np.zeros((2, 8), dtype=np.float32), np.full(2, 8, dtype=np.int64), need_timestamps=True)
     )
     assert [result.text for result in results] == ["a", "b"]
+    assert [result.language for result in results] == ["en", "ru"]
     assert [result.tokens for result in results] == [["a"], ["b"]]
     assert all(r.timestamps is None and r.logprobs is None for r in results)
 
@@ -168,7 +169,8 @@ def test_whisper_split_utf8_and_special_tokens() -> None:
     asr._eos_token_id = 4
     asr._vocab = {0: b"\xd1", 1: b"\x91", 3: b"!"}
     batch = _DecodedBatch(np.array([[0, 1, 2, 3, 4, 0]]), np.array([[-1, -2, -3, -4, -5, -6]], dtype=np.float32))
-    result = next(asr._decode_batch(batch, np.array([16000], dtype=np.int64)))
+    result = next(asr._decode_batch(batch, np.array([16000], dtype=np.int64), [None]))
+    assert result.metadata is None
     assert result.text == "ё!"
     assert result.tokens == ["", "ё", "!"]
     assert result.logprobs == [-1, -2, -4]
@@ -231,6 +233,7 @@ def test_whisper_hf_token_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     decoder.io_binding.side_effect = bindings
     assert list(adapter.recognize(waves, language="en", batch_size=2)) == ["ab", ""]
     first, second = adapter.with_timestamps().recognize(waves, language="en", batch_size=2)
+    assert first.metadata == second.metadata == {"language": "en"}
     assert first.tokens == ["a", "b"]
     assert second.tokens == []
     assert first.timestamps == ([0.0, 0.06] if supported else None)
@@ -249,7 +252,7 @@ def test_whisper_generation_limit_repeats_last_timestamp() -> None:
     asr._vocab = {1: b"a"}
     weights = np.array([[[1, 1, 0, 0]]], dtype=np.float32)
     batch = _DecodedBatch(np.array([[1, 1, 1]]), attention=[weights, 1 - weights])
-    assert next(asr._decode_batch(batch, np.array([1280], dtype=np.int64))).timestamps == [0, 0.04, 0.04]
+    assert next(asr._decode_batch(batch, np.array([1280], dtype=np.int64), [None])).timestamps == [0, 0.04, 0.04]
 
 
 def test_whisper_hf_decoder_device(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

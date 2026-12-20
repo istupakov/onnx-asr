@@ -1,12 +1,18 @@
 """GigaAM v2+ model implementations."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithCtcDecoding, _AsrWithDecoding, _AsrWithTransducerDecoding, _concat_batch
+from onnx_asr.asr import (
+    TimestampedResult,
+    _AsrWithCtcDecoding,
+    _AsrWithDecoding,
+    _AsrWithTransducerDecoding,
+    _concat_batch,
+)
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, is_int64_array
@@ -189,6 +195,17 @@ class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
         return super()._encoder_shapes(waveform_len_ms, **kwargs) + ",language_vector:{batch}x{size}".format(
             size=self.LANGUAGE_VECTOR_SIZE, **kwargs
         )
+
+    def recognize_batch(
+        self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
+    ) -> Iterator[TimestampedResult]:
+        """Report a single explicitly selected language."""
+        code = kwargs.get("language")
+        language = code.strip().lower() if isinstance(code, str) else None
+        for result in super().recognize_batch(waveforms, waveforms_len, **kwargs):
+            if language and language != "auto" and "-" not in language:
+                result.metadata = {"language": language}
+            yield result
 
     def _encoder_inputs(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None

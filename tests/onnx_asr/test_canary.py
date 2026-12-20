@@ -52,6 +52,7 @@ def make_model(
     ]
     if flash:
         tokens.extend(["▁", "<|timestamp|>", "<|2|>", "<|5|>", "<|8|>"])
+    tokens.append("<|itn|>")
     vocab = tmp_path / "vocab.txt"
     vocab.write_text("".join(f"{token} {i}\n" for i, token in enumerate(tokens)), encoding="utf-8")
     files = {"vocab": vocab, "encoder": tmp_path / "encoder.onnx", "decoder": tmp_path / "decoder-model.onnx"}
@@ -107,6 +108,12 @@ def test_canary_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder:
     assert decoder.io_binding.return_value.bind_cpu_input.call_args.args[1].tolist() == [
         [*prefix, 2, 3, 4, 6, 5, 8, 9, 10, 11]
     ]
+    for pnc in (True, False):
+        for itn in (True, False):
+            list(model._decoding(*args, pnc=pnc, itn=itn))
+            prompt = decoder.io_binding.return_value.bind_cpu_input.call_args.args[1][0]
+            assert prompt[-4] == model._tokens["<|pnc|>" if pnc else "<|nopnc|>"]
+            assert prompt[-3] == model._tokens["<|itn|>" if itn else "<|noitn|>"]
     decoder.get_inputs.assert_called_once()
 
 
@@ -234,6 +241,9 @@ def test_canary_alignment(
         encoder_binding.bind_output.assert_any_call(name, "cuda", 0)
         decoder.io_binding.return_value.bind_ortvalue_input.assert_any_call(name, value)
     assert [r.text for r in results] == ["hello", "hello"]
+    expected = {"language": "en"} if target == "en" else {"language": "en", "target_language": target}
+    assert [r.metadata for r in results] == [expected, expected]
+    assert results[0].metadata is not results[1].metadata
     if timestamps and target == "en":
         alignment.run.assert_called_once_with(["logprobs"], {"audio_signal": features, "length": lengths})
         assert [r.timestamps for r in results] == [[0.08], [0.08]]

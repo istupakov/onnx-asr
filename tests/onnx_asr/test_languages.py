@@ -7,9 +7,20 @@ import pytest
 
 import onnx_asr
 from onnx_asr.adapters import TextResultsAsrAdapter, VadAdapter
+from onnx_asr.asr import TimestampedResult
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
 from onnx_asr.models.nemo import NemoConformerAED
 from onnx_asr.models.whisper import WhisperHf
+
+
+def test_result_language() -> None:
+    result = TimestampedResult("hello")
+    assert result.metadata is None
+    assert result.language is None
+    result.metadata = {"event": "Speech"}
+    assert result.language is None
+    result.metadata["language"] = "en"
+    assert result.language == "en"
 
 
 @pytest.mark.parametrize("with_hub", [True, False])
@@ -78,3 +89,15 @@ def test_gigaam_languages() -> None:
     asr = GigaamMultilingualV2Rnnt.__new__(GigaamMultilingualV2Rnnt)
     asr._language_vectors = dict.fromkeys(["ru", "auto", "en"], np.zeros(3, dtype=np.float32))
     assert asr.supported_languages == ("en", "ru")
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"), [(None, None), ("auto", None), (" RU ", "ru"), ("ru-en", None), ("en-en", None)]
+)
+def test_gigaam_result_language(language: str | None, expected: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
+    asr = GigaamMultilingualV2Rnnt.__new__(GigaamMultilingualV2Rnnt)
+    monkeypatch.setattr(
+        "onnx_asr.models.gigaam.GigaamV2Rnnt.recognize_batch", Mock(return_value=[TimestampedResult("")])
+    )
+    result = next(asr.recognize_batch(np.zeros((1, 160), np.float32), np.array([160]), language=language))
+    assert result.language == expected
