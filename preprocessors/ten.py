@@ -19,7 +19,8 @@ win_length = 768
 hop_length = 256
 n_mels = 40
 preemph = 0.97
-log_zero_guard_value = 1e-20
+# ONNX Script's add_0 rule treats a scalar 1e-20 as zero and removes the guard.
+log_zero_guard_value = np.array([1e-20], dtype=np.float32)
 
 melscale_fbanks = ten_melscale_fbanks(n_fft, n_mels, sample_rate)
 window = np.hanning(win_length + 1)[:-1].astype(np.float32)

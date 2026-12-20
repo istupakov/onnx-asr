@@ -72,13 +72,12 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
     _float_eps = float(np.finfo(np.float32).eps)
 
     def __init__(self, name: str):  # noqa: D107
-        assert name in ("kaldi", "wespeaker", "firered")
-        super().__init__("wespeaker" if name == "firered" else name)
-        self._scale = 32768 if name == "firered" else 1
-        self._snip_edges = name != "kaldi"
+        assert name in ("kaldi_vosk", "kaldi_hamming", "kaldi_povey")
+        super().__init__("kaldi_vosk" if name == "kaldi_vosk" else "kaldi_full_band")
+        self._snip_edges = name != "kaldi_vosk"
         self._window = (
             np.hamming(self._win_length).astype(np.float32)
-            if name == "wespeaker"
+            if name == "kaldi_hamming"
             else np.hanning(self._win_length).astype(np.float32) ** 0.85
         )
 
@@ -101,8 +100,6 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         """Convert waveforms to model features."""
-        if self._scale != 1:
-            waveforms = waveforms * self._scale
         if not self._snip_edges:
             waveforms = self._symmetric_pad(waveforms, waveforms_lens)
             features_lens = (waveforms_lens + self._hop_length // 2) // self._hop_length
@@ -261,7 +258,7 @@ def create_numpy_preprocessor(name: str) -> Preprocessor:
     match name:
         case _ if name.startswith("gigaam"):
             return GigaamPreprocessorNumpy(name)
-        case "kaldi" | "wespeaker" | "firered":
+        case _ if name.startswith("kaldi"):
             return KaldiPreprocessorNumpy(name)
         case _ if name.startswith("nemo"):
             return NemoPreprocessorNumpy(name)

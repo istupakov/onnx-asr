@@ -8,7 +8,12 @@ import torch
 import torchaudio
 
 from onnx_asr.preprocessors.numpy_preprocessor import KaldiPreprocessorNumpy
-from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor, Preprocessor
+from onnx_asr.preprocessors.preprocessor import (
+    ConcurrentPreprocessor,
+    OnnxPreprocessor,
+    Preprocessor,
+    ScaledPreprocessor,
+)
 from onnx_asr.utils import pad_list
 from preprocessors import kaldi
 
@@ -82,15 +87,15 @@ def preprocessor(request: pytest.FixtureRequest) -> Preprocessor:
         case "torch":
             return partial(preprocessor_torch)
         case "numpy":
-            return KaldiPreprocessorNumpy("kaldi")
+            return KaldiPreprocessorNumpy("kaldi_vosk")
         case "onnx_func":
-            return kaldi.create_preprocessor("kaldi")
+            return kaldi.create_preprocessor("kaldi_vosk")
         case "onnx_model":
-            return OnnxPreprocessor("kaldi", {})
+            return OnnxPreprocessor("kaldi_vosk", {})
         case "onnx_func_conv":
-            return kaldi.create_preprocessor("kaldi", conv=True)
+            return kaldi.create_preprocessor("kaldi_vosk", conv=True)
         case "onnx_model_conv":
-            return OnnxPreprocessor("kaldi_conv", {})
+            return OnnxPreprocessor("kaldi_vosk_conv", {})
     raise ValueError(request.param)
 
 
@@ -103,17 +108,17 @@ def preprocessor_wespeaker(request: pytest.FixtureRequest) -> Preprocessor:
         case "torch":
             return partial(preprocessor_torch, snip_edges=True, high_freq=0, window_type="hamming")
         case "numpy":
-            return KaldiPreprocessorNumpy("wespeaker")
+            return KaldiPreprocessorNumpy("kaldi_hamming")
         case "onnx_func":
-            return kaldi.create_preprocessor("wespeaker")
+            return kaldi.create_preprocessor("kaldi_hamming")
         case "onnx_model":
-            return OnnxPreprocessor("wespeaker", {})
+            return OnnxPreprocessor("kaldi_hamming", {})
         case "onnx_model_mt":
-            return ConcurrentPreprocessor(OnnxPreprocessor("wespeaker", {}), 2)
+            return ConcurrentPreprocessor(OnnxPreprocessor("kaldi_hamming", {}), 2)
         case "onnx_func_conv":
-            return kaldi.create_preprocessor("wespeaker", conv=True)
+            return kaldi.create_preprocessor("kaldi_hamming", conv=True)
         case "onnx_model_conv":
-            return OnnxPreprocessor("wespeaker_conv", {})
+            return OnnxPreprocessor("kaldi_hamming_conv", {})
     raise ValueError(request.param)
 
 
@@ -152,36 +157,43 @@ def test_firered_preprocessor(implementation: str, waveforms: list[npt.NDArray[n
     preprocessor: Preprocessor
     match implementation:
         case "numpy":
-            preprocessor = KaldiPreprocessorNumpy("firered")
+            preprocessor = KaldiPreprocessorNumpy("kaldi_povey")
         case "onnx_func":
-            preprocessor = kaldi.create_preprocessor("firered")
+            preprocessor = kaldi.create_preprocessor("kaldi_povey")
         case "onnx_model":
-            preprocessor = OnnxPreprocessor("firered", {"providers": ["CPUExecutionProvider"]})
+            preprocessor = OnnxPreprocessor("kaldi_povey", {"providers": ["CPUExecutionProvider"]})
         case "onnx_func_conv":
-            preprocessor = kaldi.create_preprocessor("firered", conv=True)
+            preprocessor = kaldi.create_preprocessor("kaldi_povey", conv=True)
         case "onnx_model_conv":
-            preprocessor = OnnxPreprocessor("firered_conv", {"providers": ["CPUExecutionProvider"]})
-    actual, actual_lens = preprocessor(audio, lens)
+            preprocessor = OnnxPreprocessor("kaldi_povey_conv", {"providers": ["CPUExecutionProvider"]})
+    actual, actual_lens = ScaledPreprocessor(preprocessor, 32768.0)(audio, lens)
     np.testing.assert_array_equal(actual_lens, expected_lens)
     np.testing.assert_allclose(actual, expected, atol=5e-4, rtol=1e-4)
 
 
-@pytest.mark.parametrize("name", ["kaldi", "wespeaker", "firered"])
+@pytest.mark.parametrize(
+    ("name", "scale"),
+    [("kaldi_vosk", 1.0), ("kaldi_hamming", 1.0), ("kaldi_povey", 1.0), ("kaldi_povey", 32768.0)],
+)
 @pytest.mark.parametrize("conv", [False, True])
-def test_exact_fbank_dc_offset(name: str, conv: bool) -> None:
+def test_exact_fbank_dc_offset(name: str, scale: float, conv: bool) -> None:
     rng = np.random.default_rng(42)
     audio = rng.normal(0, 0.1, (2, 16000)).astype(np.float32)
     audio += np.linspace(-0.9, 0.7, audio.shape[1], dtype=np.float32)
     lengths = np.array([16000, 9001], dtype=np.int64)
     audio[np.arange(audio.shape[1]) >= lengths[:, None]] = 0
     expected, expected_lengths = preprocessor_origin(
-        audio * (32768 if name == "firered" else 1),
+        audio * scale,
         lengths,
-        snip_edges=name != "kaldi",
-        high_freq=-400 if name == "kaldi" else 0,
-        window_type="hamming" if name == "wespeaker" else "povey",
+        snip_edges=name != "kaldi_vosk",
+        high_freq=-400 if name == "kaldi_vosk" else 0,
+        window_type="hamming" if name == "kaldi_hamming" else "povey",
     )
-    processor = OnnxPreprocessor(name + ("_conv" if conv else ""), {"providers": ["CPUExecutionProvider"]})
+    processor: Preprocessor = OnnxPreprocessor(
+        name + ("_conv" if conv else ""), {"providers": ["CPUExecutionProvider"]}
+    )
+    if scale != 1.0:
+        processor = ScaledPreprocessor(processor, scale)
     actual, actual_lengths = processor(audio, lengths)
     np.testing.assert_array_equal(actual_lengths, expected_lengths)
     np.testing.assert_allclose(actual, expected, atol=1e-4, rtol=1e-4)

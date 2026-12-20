@@ -142,9 +142,8 @@ to use the standard ONNX graph.
 [`max_concurrent_workers`][onnx_asr.manager.PreprocessorRuntimeConfig.max_concurrent_workers]
 defaults to `1` (no parallel preprocessing); use a larger count or `None` for automatic selection.
 
-When TensorRT is the first provider, FireRed uses the standard STFT preprocessor
-instead of the Conv variant to reduce numerical error. An explicit preprocessor
-provider or graph selection overrides this default.
+By default, feature extraction prefers CUDA over TensorRT and TensorRT RTX.
+FireRed uses STFT when preprocessing runs on TensorRT.
 
 The old `cpu_preprocessing` argument is deprecated and ignored. Use
 `preprocessor_config` and `resampler_config` instead.

@@ -51,7 +51,7 @@ def create_preprocessor(name: str, implementation: str) -> Preprocessor:
         pytest.param(
             (
                 FireRedVad,
-                "firered",
+                "kaldi_povey",
                 160,
                 400,
                 [0, 0, 0, 0, 0, 0, 1, 1, 2, 838, 998, 998, 998, 999, 1000, 1000, 1678, 2000, 2498],
@@ -200,6 +200,9 @@ def test_windowed_vad_overlap_probabilities(
     audio = np.broadcast_to(np.repeat(signal, step), (len(lengths), int(lengths.max()))).copy()
     audio[np.arange(audio.shape[1]) >= lengths[:, None]] = 0
     features, _ = preprocessor(audio, lengths)
+    if firered:
+        # FireRed scales the input to PCM units before calling the mock preprocessor.
+        audio /= 32768.0
     expected_logits = logits(features[:, :, 0] if firered else features[:, 0])[:, :, 1]
     expected = 1 / (1 + np.exp(-expected_logits))
     actual: list[list[float]] = [[] for _ in lengths]

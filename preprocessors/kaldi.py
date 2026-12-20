@@ -26,15 +26,15 @@ high_freq = -400
 
 float_eps = float(np.finfo(np.float32).eps)
 
-kaldi_mel_banks = melscale_fbanks(n_fft // 2 + 1, low_freq, high_freq, num_mel_bins, sample_rate, mel_scale="kaldi")
-wespeaker_mel_banks = melscale_fbanks(n_fft // 2 + 1, low_freq, 0, num_mel_bins, sample_rate, mel_scale="kaldi")
+vosk_mel_banks = melscale_fbanks(n_fft // 2 + 1, low_freq, high_freq, num_mel_bins, sample_rate, mel_scale="kaldi")
+full_band_mel_banks = melscale_fbanks(n_fft // 2 + 1, low_freq, 0, num_mel_bins, sample_rate, mel_scale="kaldi")
 povey_window = np.hanning(win_length).astype(np.float32) ** 0.85
-wespeaker_window = np.hamming(win_length).astype(np.float32)
+hamming_window = np.hamming(win_length).astype(np.float32)
 
 povey_spectrum = np.fft.rfft(povey_window, n_fft)
 povey_spectrum = np.stack((povey_spectrum.real, povey_spectrum.imag), axis=-1).astype(np.float32)
-wespeaker_spectrum = np.fft.rfft(wespeaker_window, n_fft)
-wespeaker_spectrum = np.stack((wespeaker_spectrum.real, wespeaker_spectrum.imag), axis=-1).astype(np.float32)
+hamming_spectrum = np.fft.rfft(hamming_window, n_fft)
+hamming_spectrum = np.stack((hamming_spectrum.real, hamming_spectrum.imag), axis=-1).astype(np.float32)
 
 
 @no_type_check
@@ -53,17 +53,16 @@ def symmetric_pad(waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["ba
 
 
 def create_preprocessor(
-    name: Literal["kaldi", "wespeaker", "firered"] = "kaldi", *, conv: bool = False
+    name: Literal["kaldi_vosk", "kaldi_hamming", "kaldi_povey"] = "kaldi_vosk", *, conv: bool = False
 ) -> OnnxFunction[..., Any]:
-    """Create a Kaldi, WeSpeaker or FireRed feature extractor."""
-    window = wespeaker_window if name == "wespeaker" else povey_window
+    """Create a Kaldi-compatible feature extractor."""
+    window = hamming_window if name == "kaldi_hamming" else povey_window
     window_first = float(window[0])
-    spectrum = wespeaker_spectrum if name == "wespeaker" else povey_spectrum
-    conv_window = np.hamming(win_length) if name == "wespeaker" else np.hanning(win_length) ** 0.85
+    spectrum = hamming_spectrum if name == "kaldi_hamming" else povey_spectrum
+    conv_window = np.hamming(win_length) if name == "kaldi_hamming" else np.hanning(win_length) ** 0.85
     coefficient = np.array(preemphasis_coefficient, dtype=np.float64)
-    mel_banks = kaldi_mel_banks if name == "kaldi" else wespeaker_mel_banks
-    snip = snip_edges if name == "kaldi" else True
-    scale = 32768.0 if name == "firered" else 1.0
+    mel_banks = vosk_mel_banks if name == "kaldi_vosk" else full_band_mel_banks
+    snip = snip_edges if name == "kaldi_vosk" else True
     length_offset = win_length if snip else -hop_length // 2
     frame_offset = 1 if snip else 0
     coefficients = fourier_coefficients(n_fft)
@@ -78,8 +77,6 @@ def create_preprocessor(
     def KaldiPreprocessor(
         waveforms: FLOAT["batch_size", "N"], waveforms_lens: INT64["batch_size"]
     ) -> tuple[FLOAT["batch_size", "T", num_mel_bins], INT64["batch_size"]]:
-        if scale != 1.0:
-            waveforms = waveforms * scale
         if not snip:
             waveforms = symmetric_pad(waveforms, waveforms_lens)
         if dither != 0.0:

@@ -39,7 +39,7 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
     @property
     def _preprocessor_name(self) -> str:
         assert self.config.get("features_size", 80) == 80
-        return "kaldi"
+        return "kaldi_vosk"
 
     @cached_property
     def _max_audio_samples(self) -> int | None:
