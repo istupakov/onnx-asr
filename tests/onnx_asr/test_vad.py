@@ -48,6 +48,24 @@ def test_vad_preserves_token_end_timestamps(segment_chunks_mock: Mock, end_times
     ]
 
 
+def test_segment_metadata_and_itn(segment_chunks_mock: Mock) -> None:
+    spans = [(160, 480), (640, 960)]
+    segment_chunks_mock.side_effect = lambda *_args, **_kwargs: (DetectedSpan(0, *s) for s in spans)
+    vad = VadAdapter(Mock(supported_sample_rates=(16_000,)), Mock())
+    asr = Mock()
+    asr._get_sample_rate.return_value = 16_000
+    metadata = [{"language": "en", "event": "Speech"}, {"language": "de"}]
+    asr.recognize_batch.side_effect = lambda *_args, **_kwargs: (TimestampedResult("a", metadata=m) for m in metadata)
+    resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
+    model = TextResultsAsrAdapter(asr, resampler).with_timestamps()
+    audio = np.zeros(1600, dtype=np.float32)
+    actual = list(model.with_vad(vad).recognize(audio, batch_size=2, itn=False))
+    assert [s.language for s in actual] == ["en", "de"]
+    assert [s.metadata for s in actual] == metadata
+    assert actual == list(model.recognize_segments(audio, vad.segment(audio), batch_size=2, itn=False))
+    assert all(call.kwargs["itn"] is False for call in asr.recognize_batch.call_args_list)
+
+
 def test_recognize_external_segments() -> None:
     asr = Mock()
     asr._get_sample_rate.return_value = 8000

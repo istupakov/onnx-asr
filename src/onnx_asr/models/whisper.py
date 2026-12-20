@@ -54,6 +54,7 @@ class _Whisper(BaseAsr):
             token[2:-2]: id for token, id in self._tokens.items() if re.fullmatch(r"<\|[a-z]{2,3}\|>", token)
         }
         self._language_token_ids = np.array(sorted(self._language_tokens.values()), dtype=np.int64)
+        self._language_codes = {token_id: code for code, token_id in self._language_tokens.items()}
         byte_decoder = _create_byte_decoder()
         self._vocab = {
             id: bytes(byte_decoder[c] for c in token)
@@ -103,8 +104,10 @@ class _Whisper(BaseAsr):
     @abstractmethod
     def _detect_language(self, input_features: OrtValue, tokens: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]: ...
 
-    def _decode_batch(self, batch: _DecodedBatch, waveforms_len: npt.NDArray[np.int64]) -> Iterator[TimestampedResult]:
-        for index, (ids, samples) in enumerate(zip(batch.tokens, waveforms_len, strict=True)):
+    def _decode_batch(
+        self, batch: _DecodedBatch, waveforms_len: npt.NDArray[np.int64], languages: list[str | None]
+    ) -> Iterator[TimestampedResult]:
+        for index, (ids, samples, language) in enumerate(zip(batch.tokens, waveforms_len, languages, strict=True)):
             eos = np.flatnonzero(ids == self._eos_token_id)
             if eos.size:
                 ids = ids[: eos[0]]
@@ -120,7 +123,8 @@ class _Whisper(BaseAsr):
                 if len(starts) < len(ids):
                     starts.append(starts[-1] if starts else 0.0)
                 timestamps = [starts[i] for i in positions]
-            yield TimestampedResult("".join(tokens).removeprefix(" "), timestamps, tokens, logprobs)
+            metadata = {"language": language} if language is not None else None
+            yield TimestampedResult("".join(tokens).removeprefix(" "), timestamps, tokens, logprobs, metadata=metadata)
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
@@ -140,7 +144,8 @@ class _Whisper(BaseAsr):
             input_tokens[:, 1] = self._detect_language(input_encoding, input_tokens_detect_lang)
 
         batch = self._decoding(input_encoding, input_tokens, **kwargs)
-        return self._decode_batch(batch, waveforms_len)
+        languages = [self._language_codes.get(int(token_id)) for token_id in input_tokens[:, 1]]
+        return self._decode_batch(batch, waveforms_len, languages)
 
 
 class WhisperOrt(_Whisper):

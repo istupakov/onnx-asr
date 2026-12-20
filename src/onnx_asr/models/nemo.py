@@ -291,7 +291,7 @@ class NemoConformerAED(_NemoConformer):
             self._tokens[f"<|{language}|>"],
             self._tokens[f"<|{target}|>"],
             self._tokens[f"<|{pnc or 'pnc'}|>"],
-            self._tokens["<|noitn|>"],
+            self._tokens["<|itn|>" if kwargs.get("itn") else "<|noitn|>"],
             self._tokens["<|timestamp|>" if timestamps else "<|notimestamp|>"],
             self._tokens["<|nodiarize|>"],
         ]
@@ -344,17 +344,20 @@ class NemoConformerAED(_NemoConformer):
         """Align transcriptions against the same features used by the AED encoder."""
         language = kwargs.get("language") or "en"
         target = kwargs.get("target_language") or language
+        metadata = {"language": str(language)}
+        if target != language:
+            metadata["target_language"] = str(target)
         self._check_audio_duration(waveforms_len)
         features, lengths = self._preprocessor(waveforms, waveforms_len)
         embeddings, mask = self._encode(features, lengths, **kwargs)
         decoded = self._decoding(embeddings, mask, **kwargs)
         if self._alignment is None or not kwargs.get("need_timestamps") or target != language:
             for result in decoded:
-                yield self._decode_tokens(*result)
+                yield self._decode_tokens(*result, metadata=metadata.copy())
             return
 
         (scores,) = self._alignment.run(["logprobs"], {"audio_signal": features, "length": lengths})
         assert is_float32_array(scores)
         for (ids, _, probs, _), frames, length in zip(decoded, scores, mask.numpy().sum(axis=1), strict=True):
             starts, ends = align_tokens(frames[:length], ids, scores.shape[-1] - 1)
-            yield self._decode_tokens(ids, starts, probs, ends)
+            yield self._decode_tokens(ids, starts, probs, ends, metadata=metadata.copy())

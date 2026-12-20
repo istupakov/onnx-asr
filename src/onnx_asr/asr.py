@@ -36,6 +36,13 @@ class TimestampedResult:
     """Tokens logprob list."""
     end_timestamps: list[float] | None = None
     """Tokens end timestamp list in seconds."""
+    metadata: dict[str, str] | None = None
+    """Model-specific information about this recording or segment."""
+
+    @property
+    def language(self) -> str | None:
+        """Detected or configured speech language, if reported by the model."""
+        return self.metadata.get("language") if self.metadata is not None else None
 
 
 class AsrConfig(TypedDict, total=False):
@@ -185,6 +192,8 @@ class _AsrWithVocab(BaseAsr):
         indices: Iterable[int] | None,
         logprobs: Iterable[float] | None,
         end_indices: Iterable[int] | None,
+        *,
+        metadata: dict[str, str] | None = None,
     ) -> TimestampedResult:
         tokens = [self._vocab[i] for i in ids]
         text = self._decode_text(tokens)
@@ -197,7 +206,12 @@ class _AsrWithVocab(BaseAsr):
             else (self.window_step * self._subsampling_factor * np.asarray(end_indices)).tolist()
         )
         return TimestampedResult(
-            text, timestamps, tokens, None if logprobs is None else np.asarray(logprobs).tolist(), end_timestamps
+            text,
+            timestamps,
+            tokens,
+            None if logprobs is None else np.asarray(logprobs).tolist(),
+            end_timestamps,
+            metadata,
         )
 
 

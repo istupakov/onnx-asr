@@ -67,6 +67,8 @@ class RecognizeOptions(TypedDict, total=False):
 
     True ("pnc") enables both and False ("nopnc") disables both. None uses the model default.
     """
+    itn: bool | None
+    """Inverse text normalization for models that support it. None uses the model default."""
 
 
 def _sample_spans(spans: TimeSpans, rate: int, duration: float) -> Iterator[tuple[int, int]]:
@@ -395,7 +397,14 @@ class TimestampedResultsAsrAdapter(AsrAdapter[TimestampedResult, TimestampedSegm
     @staticmethod
     def _segment_result(start: float, end: float, result: TimestampedResult) -> TimestampedSegmentResult:
         return TimestampedSegmentResult(
-            start, end, result.text, result.timestamps, result.tokens, result.logprobs, result.end_timestamps
+            start,
+            end,
+            result.text,
+            result.timestamps,
+            result.tokens,
+            result.logprobs,
+            result.end_timestamps,
+            metadata=result.metadata,
         )
 
     def _recognize_batch(
