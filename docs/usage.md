@@ -217,6 +217,12 @@ For Whisper token start times, use an export with cross-attention outputs and
 Whisper returns `None` for `end_timestamps`. A token can be an empty string
 when a UTF-8 character spans multiple tokens.
 
+### Minimum audio duration
+
+Each recording or ASR segment must be at least 100 ms long after resampling.
+If any item in a batch is shorter, recognition raises
+[`AudioTooShortError`][onnx_asr.utils.AudioTooShortError] for that batch.
+
 ### Maximum audio duration
 
 [`model.max_audio_duration_s`][onnx_asr.adapters.AsrAdapter.max_audio_duration_s]

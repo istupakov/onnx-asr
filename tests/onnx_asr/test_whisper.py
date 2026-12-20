@@ -99,7 +99,7 @@ def test_whisper_hf_crisper_verbatim(tmp_path: Path, monkeypatch: pytest.MonkeyP
     decode = Mock(side_effect=[(logits[ids, None], {}) for ids in ([1, 3], [2, 6], [2, 2])])
     monkeypatch.setattr(asr, "_decode", decode)
 
-    results = asr.recognize_batch(np.zeros((2, 8), dtype=np.float32), np.full(2, 8, dtype=np.int64))
+    results = asr.recognize_batch(np.zeros((2, 1600), dtype=np.float32), np.full(2, 1600, dtype=np.int64))
 
     assert [(result.text, result.language) for result in results] == [("", "en"), ("[UH]", "de")]
     detection, transcription, _ = [call.args[0] for call in decode.call_args_list]
@@ -140,7 +140,9 @@ def test_whisper_ort_token_masks(mask_inputs: str, tmp_path: Path, monkeypatch: 
     asr = WhisperOrt(files, Mock(return_value=preprocessor), {})
 
     results = list(
-        asr.recognize_batch(np.zeros((2, 8), dtype=np.float32), np.full(2, 8, dtype=np.int64), need_timestamps=True)
+        asr.recognize_batch(
+            np.zeros((2, 1600), dtype=np.float32), np.full(2, 1600, dtype=np.int64), need_timestamps=True
+        )
     )
     assert [result.text for result in results] == ["a", "b"]
     assert [result.language for result in results] == ["en", "ru"]

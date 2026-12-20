@@ -180,6 +180,7 @@ class AsrAdapter(ABC, Generic[R, S]):
             ValueError: The batch size is not positive.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooShortError: An audio segment is shorter than 100 ms.
             utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
@@ -283,6 +284,7 @@ class AsrAdapter(ABC, Generic[R, S]):
                         or an interval is out of bounds or contains no samples.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooShortError: An audio segment is shorter than 100 ms.
             utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
@@ -758,6 +760,7 @@ class _VadAsrAdapter(Generic[R, S]):
             ValueError: A batch size is not positive.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooShortError: An audio segment is shorter than 100 ms.
             utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.

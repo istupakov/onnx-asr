@@ -9,7 +9,7 @@ from onnx_asr.adapters import TextResultsAsrAdapter, VadAdapter
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
-from onnx_asr.utils import AudioTooLongError
+from onnx_asr.utils import AudioTooLongError, AudioTooShortError
 
 
 def test_max_audio_duration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -43,6 +43,15 @@ def test_whisper_max_audio_duration(cls: type[WhisperHf] | type[WhisperOrt]) -> 
     assert TextResultsAsrAdapter(asr, Mock()).max_audio_duration_s == 30.0
 
 
+@pytest.mark.parametrize(("cls", "minimum"), [(TOneCtc, 800), (WhisperHf, 1600)])
+def test_min_audio_duration(cls: type[TOneCtc] | type[WhisperHf], minimum: int) -> None:
+    asr = cls.__new__(cls)
+    asr.config = {}
+    asr._check_audio_duration(np.array([minimum], dtype=np.int64))
+    with pytest.raises(AudioTooShortError, match=r"minimum .*0\.1 s"):
+        asr._check_audio_duration(np.array([minimum, minimum - 1], dtype=np.int64))
+
+
 def test_audio_limit_after_resampling(monkeypatch: pytest.MonkeyPatch) -> None:
     asr = TOneCtc.__new__(TOneCtc)
     asr.config = {"max_audio_samples": 8_000}
@@ -52,6 +61,9 @@ def test_audio_limit_after_resampling(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(asr, "_decoding", Mock(return_value=[([], None, None, None)]))
     model = TextResultsAsrAdapter(asr, Mock(side_effect=lambda audio, lengths, _rate: (audio[:, ::2], lengths // 2)))
     audio = np.zeros(16_002, dtype=np.float32)
+    with pytest.raises(AudioTooShortError, match=r"0\.099875 s"):
+        model.recognize([audio[:1600], audio[:1598]])
+    preprocess.assert_not_called()
     assert model.recognize(audio[:16_000]) == ""
     with pytest.raises(AudioTooLongError, match=r"1.000125 s.*1.0 s.*with_vad"):
         model.with_timestamps().recognize([audio[:16_000], audio])

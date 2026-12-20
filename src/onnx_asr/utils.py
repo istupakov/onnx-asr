@@ -115,6 +115,14 @@ class LanguageNotSupportedError(ValueError):
         super().__init__(message)
 
 
+class AudioTooShortError(ValueError):
+    """An audio segment is shorter than the minimum ASR input duration."""
+
+    def __init__(self, length: int, minimum: int, sample_rate: int) -> None:
+        """Create error."""
+        super().__init__(f"Audio duration ({length / sample_rate} s) is below the minimum ({minimum / sample_rate} s).")
+
+
 class AudioTooLongError(ValueError):
     """An audio segment exceeds the model's input limit."""
 

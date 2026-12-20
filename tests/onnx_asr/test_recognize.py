@@ -212,5 +212,5 @@ def test_whisper_language_not_supported(
     monkeypatch.setattr(asr, "_encode", encode)
 
     with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match=f"'{language}'.*Supported codes: en"):
-        asr.recognize_batch(np.zeros((1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), language=language)
+        asr.recognize_batch(np.zeros((1, 1600), dtype=np.float32), np.array([1600], dtype=np.int64), language=language)
     encode.assert_not_called()

@@ -176,6 +176,10 @@ objects for one recording, or `(index, result)` pairs for a list of recordings.
     options:
       heading_level: 3
 
+::: onnx_asr.utils.AudioTooShortError
+    options:
+      heading_level: 3
+
 ::: onnx_asr.utils.AudioTooLongError
     options:
       heading_level: 3

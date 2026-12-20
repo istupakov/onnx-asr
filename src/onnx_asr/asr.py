@@ -13,7 +13,7 @@ import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import AudioTooLongError, log_softmax, read_model_card
+from onnx_asr.utils import AudioTooLongError, AudioTooShortError, log_softmax, read_model_card
 
 S = TypeVar("S")
 
@@ -145,9 +145,14 @@ class BaseAsr(Asr):
         return samples / self._get_sample_rate() if samples is not None else None
 
     def _check_audio_duration(self, waveforms_len: npt.NDArray[np.int64]) -> None:
+        sample_rate = self._get_sample_rate()
+        minimum = sample_rate // 10  # 100 ms
+        if (length := int(waveforms_len.min(initial=minimum))) < minimum:
+            raise AudioTooShortError(length, minimum, sample_rate)
+
         limit = self._max_audio_samples
         if limit is not None and (length := int(waveforms_len.max(initial=0))) > limit:
-            raise AudioTooLongError(length, limit, self._get_sample_rate())
+            raise AudioTooLongError(length, limit, sample_rate)
 
     @staticmethod
     def _get_excluded_providers() -> Sequence[str | Provider]:
