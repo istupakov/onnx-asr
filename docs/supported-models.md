@@ -91,6 +91,12 @@ The Large v3 Turbo tokenizer includes Cantonese (`yue`).
 Other [ONNX Community Whisper exports](https://huggingface.co/onnx-community/models?search=whisper)
 may provide different variants. The `fp16` variant does not work in some older exports.
 
+### SenseVoice
+
+| Model ID | Original model | Languages | ONNX exports | License |
+|---|---|---|---|---|
+| [`istupakov/sensevoice-small-onnx`](https://huggingface.co/istupakov/sensevoice-small-onnx) | [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) | Mandarin, Cantonese, English, Japanese, Korean | **FP32** (default), `int8`, `fp16` | [FunASR Model License](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE) |
+
 ### Vosk and T-one
 
 The Vosk models listed here and T-one are published under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0).
@@ -114,6 +120,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-rnnt` for NeMo Conformer/FastConformer/Parakeet with RNN-T decoder
 * `nemo-conformer-tdt` for NeMo Conformer/FastConformer/Parakeet with TDT decoder
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
+* `sensevoice` for SenseVoice with CTC decoder
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
 * `whisper-ort` for Whisper (exported with [onnxruntime](conversion.md#openai-whisper-with-onnxruntime-export))

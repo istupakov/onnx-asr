@@ -42,7 +42,7 @@ Optionally, simplify and optimize the exported ONNX graphs with [OnnxSlim](https
 
 ## INT8 and mixed FP16
 
-For NeMo Conformer, Canary, GigaAM v4 and GigaAM Multilingual v2, run either
+For NeMo Conformer, Canary, GigaAM v4, GigaAM Multilingual v2 and SenseVoice, run either
 command from the repository root. For [Whisper ORT](#openai-whisper-with-onnxruntime-export),
 only FP16 uses this converter. Replace
 `model-dir` with the directory containing the FP32 graphs and `config.json`.
@@ -52,11 +52,8 @@ python -m wrappers.convert model-dir int8
 python -m wrappers.convert model-dir fp16
 ```
 
-The converter writes `.int8.onnx` or `.fp16.onnx` files alongside the originals
-and checks each graph with ONNX shape and type inference enabled.
+The converter saves `.int8.onnx` or `.fp16.onnx` files alongside the originals.
 Keep all graphs from the same variant together.
-Canary INT8 uses integer matrix products for pointwise Conv1d layers.
-For Canary, the FP16 encoder and decoder exchange FP16 embeddings and KV cache.
 
 ## NVIDIA NeMo Conformer/FastConformer/Parakeet
 
@@ -126,11 +123,25 @@ GigaamASR("v4_ctc").export("gigaam-onnx")
 For other checkpoints, replace `v4_ctc` with `v4_rnnt` or `multilingual_v2_rnnt`.
 Use a separate output directory for each checkpoint.
 
-The wrapper exports both raw and E2E heads in FP32 using Dynamo with opset 20
-and saves the vocabularies and `config.json`.
+The wrapper exports both raw and E2E heads in FP32 and saves the vocabularies and `config.json`.
 
-The offline encoder uses a broadcast padding mask and normalizes context weights
-before accumulation to reduce TensorRT memory use and prevent FP16 overflow.
+## SenseVoiceSmall
+
+From the repository root, install the export dependencies.
+
+```sh
+pip install -e ".[cpu]" funasr torch torchaudio onnx onnxscript
+```
+
+Pass a Hugging Face model ID or a local checkpoint directory.
+
+```py
+from wrappers.sensevoice import SenseVoiceASR
+
+SenseVoiceASR("FunAudioLLM/SenseVoiceSmall").export("sensevoice-onnx")
+```
+
+The wrapper saves `model.onnx` (FP32), `config.json` and `vocab.txt`.
 
 ## OpenAI Whisper (with `onnxruntime` export)
 

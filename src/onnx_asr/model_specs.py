@@ -11,6 +11,7 @@ from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 from onnx_asr.models.pyannote import PyAnnoteVad
+from onnx_asr.models.sensevoice import SenseVoice
 from onnx_asr.models.silero import SileroVad
 from onnx_asr.models.ten import TenVad
 from onnx_asr.models.tone import TOneCtc
@@ -58,6 +59,7 @@ AsrTypeNames = Literal[
     "nemo-conformer-rnnt",
     "nemo-conformer-tdt",
     "nemo-conformer-aed",
+    "sensevoice",
     "t-one-ctc",
     "vosk",
     "wav2vec2-ctc",
@@ -87,6 +89,7 @@ AsrTypes: TypeAlias = (
     | NemoConformerCtc
     | NemoConformerRnnt
     | NemoConformerAED
+    | SenseVoice
     | TOneCtc
     | Wav2Vec2Ctc
     | WhisperHf
@@ -247,6 +250,7 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     "alphacep/vosk-model-ru": _KALDI_RNNT,
     "alphacep/vosk-model-small-ru": _KALDI_RNNT,
     "alphacep/vosk-model-tajik": _KALDI_RNNT,
+    "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
     "wav2vec2-ctc": ModelSpec(Wav2Vec2Ctc, _CTC_FILES),
