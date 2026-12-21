@@ -73,6 +73,7 @@ The package supports the following modern ASR model architectures. See [supporte
 * NVIDIA NeMo QuartzNet/Jasper/Conformer/FastConformer/Parakeet/Canary (with CTC, RNN-T, TDT, and Transformer decoders)
 * GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2 (with CTC and RNN-T decoders, including E2E versions)
 * FunAudioLLM SenseVoiceSmall (with a CTC decoder)
+* Cohere Transcribe 2.0 Nano (with a Transformer decoder and word timestamps)
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
 * Hugging Face Wav2Vec2 / XLS-R (with a CTC decoder)

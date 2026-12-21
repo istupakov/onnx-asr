@@ -82,7 +82,8 @@ Licenses: [MIT](https://github.com/openai/whisper/blob/main/LICENSE) / [Apache-2
 For [token timestamps](usage.md#timestamps-and-log-probabilities), use a Whisper export with cross-attention outputs,
 such as `onnx-community/whisper-large-v3-turbo_timestamped`.
 
-CrisperWhisper ONNX exports use the `whisper` model type. CrisperWhisper 2.0 runs in verbatim mode.
+CrisperWhisper ONNX exports use the `whisper` model type. CrisperWhisper 2.0 defaults to
+[verbatim mode](usage.md#text-formatting).
 Its weights use the [Nyra Health Non-Commercial Research License](https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/blob/main/LICENSE.md).
 
 See the [Whisper language list](https://github.com/openai/whisper/blob/main/whisper/tokenizer.py#L10).
@@ -91,7 +92,20 @@ The Large v3 Turbo tokenizer includes Cantonese (`yue`).
 Other [ONNX Community Whisper exports](https://huggingface.co/onnx-community/models?search=whisper)
 may provide different variants. The `fp16` variant does not work in some older exports.
 
+### Cohere Transcribe
+
+Cohere Transcribe 2 supports [verbatim and cleaned transcripts](usage.md#text-formatting)
+and [word-level timestamps](usage.md#timestamps-and-log-probabilities).
+
+| Model ID | Original model | Languages | ONNX exports | License |
+|---|---|---|---|---|
+| [`istupakov/cohere-transcribe-2.0-nano-onnx`](https://huggingface.co/istupakov/cohere-transcribe-2.0-nano-onnx) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | [14 languages](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | **FP32** (default), `int8`, `fp16` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+
 ### SenseVoice
+
+SenseVoiceSmall combines multilingual speech recognition with language detection,
+emotion recognition and audio event detection. Use [`with_timestamps()`](usage.md#timestamps-and-log-probabilities)
+to access these predictions in `result.metadata`.
 
 | Model ID | Original model | Languages | ONNX exports | License |
 |---|---|---|---|---|
@@ -120,6 +134,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-rnnt` for NeMo Conformer/FastConformer/Parakeet with RNN-T decoder
 * `nemo-conformer-tdt` for NeMo Conformer/FastConformer/Parakeet with TDT decoder
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
+* `cohere-transcribe-2` for Cohere Transcribe 2 with Transformer decoder
 * `sensevoice` for SenseVoice with CTC decoder
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))

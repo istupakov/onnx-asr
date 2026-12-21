@@ -11,18 +11,15 @@ from onnxruntime.quantization import QuantType, quant_pre_process, quantize_dyna
 from onnxruntime.transformers.float16 import DEFAULT_OP_BLOCK_LIST, convert_float_to_float16
 from onnxruntime.transformers.onnx_model import OnnxModel
 
+# AED models share FP16 embeddings and KV cache on device. Keep host inputs and scores in FP32.
+_FP32_IO = {
+    "nemo-conformer-aed": ["audio_signal", "logits", "logprobs"],
+    "cohere-transcribe-2": ["audio_signal", "logits", "alignment_logits", "word_boundary_logits"],
+}
 
-def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
-    """Convert to mixed FP16 while preserving the runtime interface."""
-    if source.stem.endswith(("_decoder", "_joint", "decoder_joint-model")):
-        shutil.copyfile(source, target)
-        return
-    if source.name == "alignment-model.onnx":
-        # Infer shapes before loading the external weights (>2 GB).
-        model = onnx.shape_inference.infer_shapes(onnx.load(source, load_external_data=False))
-        onnx.external_data_helper.load_external_data_for_model(model, str(source.parent))
-    else:
-        model = onnx.load(source)
+
+def _fp32_nodes(model: onnx.ModelProto, source: Path, kind: str) -> list[str]:
+    """Keep numerically sensitive parts of the graph in FP32."""
     blocked = []
     if kind == "nemo-conformer-ctc" or (
         kind == "nemo-conformer"
@@ -37,15 +34,45 @@ def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
         else:
             msg = "Could not identify the first Conformer layer"
             raise ValueError(msg)
+    elif kind == "cohere-transcribe-2":
+        # FP16 squares and sums overflow in RMSNorm and the word boundary head.
+        protected = {"Pow", "ReduceMean", "ReduceSum", "Div", "Sqrt", "Reciprocal"}
+        squares = set()
+        for node in model.graph.node:
+            # Keep x * x and its mask in FP32 until ReduceSum computes the variance.
+            square = node.op_type == "Mul" and node.input[0] == node.input[1]
+            if square:
+                squares.add(node.output[0])
+            if node.op_type in protected or square or (node.op_type == "Where" and squares.intersection(node.input)):
+                blocked.append(node.name)
+    return blocked
+
+
+def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
+    """Convert to mixed FP16 while preserving the runtime interface."""
+    if source.stem.endswith(("_decoder", "_joint", "decoder_joint-model")):
+        shutil.copyfile(source, target)
+        return
+    if source.name == "alignment-model.onnx":
+        # Infer shapes before loading the external weights (>2 GB).
+        model = onnx.shape_inference.infer_shapes(onnx.load(source, load_external_data=False))
+        onnx.external_data_helper.load_external_data_for_model(model, str(source.parent))
+    else:
+        model = onnx.load(source)
+    blocked = _fp32_nodes(model, source, kind)
     model = convert_float_to_float16(
         model,
-        # Canary shares FP16 encoder embeddings and KV cache with its decoder.
-        keep_io_types=["audio_signal", "logits", "logprobs"] if kind == "nemo-conformer-aed" else True,
+        keep_io_types=_FP32_IO.get(kind, True),
         disable_shape_infer=True,
-        op_block_list=DEFAULT_OP_BLOCK_LIST if kind == "whisper-ort" else [*DEFAULT_OP_BLOCK_LIST, "Conv"],
+        op_block_list=DEFAULT_OP_BLOCK_LIST
+        if kind in ("whisper-ort", "cohere-transcribe-2")
+        else [*DEFAULT_OP_BLOCK_LIST, "Conv"],
         node_block_list=blocked,
     )
     graph = OnnxModel(model)
+    if kind == "cohere-transcribe-2":
+        # The export already has dtype information. ORT symbolic inference fails on its dynamic shapes.
+        graph.disable_shape_inference()
     if blocked:
         # Remove FP32 -> FP16 -> FP32 round trips between protected nodes.
         graph.remove_cascaded_cast_nodes()
@@ -129,9 +156,25 @@ def _compact_weights(graph: onnx.GraphProto) -> None:
         graph.node.insert(0, node)
 
 
+def _cohere_alignment_nodes(source: Path) -> list[str]:
+    """Keep the word boundary projection in FP32 to preserve timestamp accuracy."""
+    graph = onnx.load(source, load_external_data=False).graph
+    # Dynamo splits the linear layer into a MatMul with a generated name and a bias Add.
+    for node in graph.node:
+        if node.op_type == "Add" and "alignment.projector.encoder_projection.bias" in node.input:
+            names = [n.name for n in graph.node if n.op_type == "MatMul" and n.output[0] in node.input]
+            if len(names) == 1:
+                return names
+    msg = "Could not identify the Cohere word boundary projection"
+    raise ValueError(msg)
+
+
 def convert_int8(source: Path, target: Path, *, kind: str) -> None:
     """Quantize MatMul and transducer LSTM weights per channel."""
     ops = ["MatMul"]
+    exclude = []
+    if kind == "cohere-transcribe-2" and source.stem == "encoder-model":
+        exclude = _cohere_alignment_nodes(source)
     if source.stem == "decoder_joint-model":
         ops.append("LSTM")
     with TemporaryDirectory() as tmp:
@@ -148,10 +191,12 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
             prepared,
             target,
             op_types_to_quantize=ops,
+            nodes_to_exclude=exclude,
             weight_type=QuantType.QUInt8 if source.stem.endswith("_joint") else QuantType.QInt8,
             per_channel=True,
         )
-    if not kind.startswith("nemo-conformer") or source.stem == "decoder-model":
+    nemo_encoder = kind.startswith("nemo-conformer") and source.stem != "decoder-model"
+    if not nemo_encoder and kind != "cohere-transcribe-2":
         return
     model = onnx.load(target)
     if kind == "nemo-conformer-aed":

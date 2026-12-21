@@ -59,13 +59,18 @@ class RecognizeOptions(TypedDict, total=False):
     """Options for ASR recognition."""
 
     language: str | None
-    """Speech language for Whisper, Canary, SenseVoice, and GigaAM Multilingual v2. None uses the model default."""
+    """Speech language for models that support it. None uses the model default."""
     target_language: str | None
     """Output language for Canary. Defaults to the input language or the model default."""
     pnc: Literal["pnc", "nopnc"] | bool | None
     """Punctuation and capitalization for Canary.
 
     True ("pnc") enables both and False ("nopnc") disables both. None uses the model default.
+    """
+    verbatim: bool | None
+    """Keep disfluencies (True) or request cleaned text (False) on Cohere Transcribe 2 and CrisperWhisper 2.0.
+
+    None uses the model default, currently verbatim for both.
     """
     itn: bool | None
     """Inverse text normalization for models that support it. None uses the model default."""

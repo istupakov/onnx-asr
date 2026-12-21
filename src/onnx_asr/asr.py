@@ -57,6 +57,7 @@ class AsrConfig(TypedDict, total=False):
     encoder_hidden_size: int
     decoder_layers: int
     decoder_hidden_size: int
+    decoder_kv_size: int
     language_slots: dict[str, int]
     default_language: str
     textnorm: dict[str, int]

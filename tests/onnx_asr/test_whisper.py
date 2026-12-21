@@ -25,6 +25,35 @@ def test_whisper_hf_detect_language_excludes_non_language_tokens(monkeypatch: py
     np.testing.assert_array_equal(asr._detect_language(features, tokens), [1, 3])
 
 
+def make_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model_config: str = "{}",
+    generation_config: str | None = None,
+    tags: tuple[str, ...] = (),
+) -> WhisperHf:
+    files = {
+        "config": tmp_path / "config.json",
+        "vocab": tmp_path / "vocab.json",
+        "added_tokens": tmp_path / "added_tokens.json",
+        "encoder": tmp_path / "encoder_model.onnx",
+        "decoder": tmp_path / "decoder_model_merged.onnx",
+    }
+    files["config"].write_text(model_config, encoding="utf-8")
+    if generation_config is not None:
+        files["generation_config"] = tmp_path / "generation_config.json"
+        files["generation_config"].write_text(generation_config, encoding="utf-8")
+    files["vocab"].write_text('{"<|startoftranscript|>": 0, "<|endoftext|>": 2, "[UH]": 6}', encoding="utf-8")
+    added_tokens = {"<|en|>": 1, "<|de|>": 3, "<|transcribe|>": 4, "<|notimestamps|>": 5}
+    added_tokens.update({tag: i for i, tag in enumerate(tags, start=7)})
+    files["added_tokens"].write_text(json.dumps(added_tokens), encoding="utf-8")
+    monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", Mock())
+    monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", Mock(return_value=("cpu", 0)))
+    asr = WhisperHf(files, Mock(), {})
+    monkeypatch.setattr(asr, "_create_state", Mock(return_value={}))
+    return asr
+
+
 @pytest.mark.parametrize(
     ("model_config", "generation_config", "expected"),
     [
@@ -48,63 +77,50 @@ def test_whisper_hf_suppress_tokens(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    files = {
-        "config": tmp_path / "config.json",
-        "vocab": tmp_path / "vocab.json",
-        "added_tokens": tmp_path / "added_tokens.json",
-        "encoder": tmp_path / "encoder_model.onnx",
-        "decoder": tmp_path / "decoder_model_merged.onnx",
-    }
-    files["config"].write_text(model_config, encoding="utf-8")
-    if generation_config is not None:
-        files["generation_config"] = tmp_path / "generation_config.json"
-        files["generation_config"].write_text(generation_config, encoding="utf-8")
-    files["vocab"].write_text('{"<|startoftranscript|>": 0, "<|endoftext|>": 2}', encoding="utf-8")
-    files["added_tokens"].write_text('{"<|en|>": 1, "<|transcribe|>": 5, "<|notimestamps|>": 6}', encoding="utf-8")
-    monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", Mock())
-    monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", Mock(return_value=("cpu", 0)))
-    asr = WhisperHf(files, Mock(), {})
-    monkeypatch.setattr(asr, "_create_state", Mock(return_value={}))
+    asr = make_model(tmp_path, monkeypatch, model_config, generation_config)
     logits = np.array([[[0, 3, 0, 2, 1, 0, 0]]], dtype=np.float32)
     monkeypatch.setattr(asr, "_decode", Mock(side_effect=lambda *_: (logits.copy(), {})))
 
     features = onnxruntime.OrtValue.ortvalue_from_numpy(np.zeros((1, 1), dtype=np.float32))
-    prefix = np.array([[0, 1, 5, 6]], dtype=np.int64)
+    prefix = np.array([[0, 1, 4, 5]], dtype=np.int64)
     np.testing.assert_array_equal(asr._decoding(features, prefix, 6).tokens[0], expected)
 
 
-def test_whisper_hf_crisper_verbatim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    files = {
-        "config": tmp_path / "config.json",
-        "generation_config": tmp_path / "generation_config.json",
-        "vocab": tmp_path / "vocab.json",
-        "added_tokens": tmp_path / "added_tokens.json",
-        "encoder": tmp_path / "encoder_model.onnx",
-        "decoder": tmp_path / "decoder_model_merged.onnx",
-    }
-    files["config"].write_text("{}", encoding="utf-8")
-    files["generation_config"].write_text('{"begin_suppress_tokens": [2]}', encoding="utf-8")
-    files["vocab"].write_text('{"<|startoftranscript|>": 0, "<|endoftext|>": 2, "[UH]": 6}', encoding="utf-8")
-    added_tokens = {"<|en|>": 1, "<|de|>": 3, "<|transcribe|>": 4, "<|notimestamps|>": 5}
-    added_tokens.update({f"[verbatim_{i}]": 6 + i for i in range(1, 6)})
-    files["added_tokens"].write_text(json.dumps(added_tokens), encoding="utf-8")
-    monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", Mock())
-    monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", Mock(return_value=("cpu", 0)))
+_VERBATIM = tuple(f"[verbatim_{i}]" for i in range(1, 6))
+_INTENDED = tuple(f"[intended_{i}]" for i in range(1, 6))
 
-    asr = WhisperHf(files, Mock(), {})
+
+@pytest.mark.parametrize(
+    ("verbatim", "prefix"),
+    [(None, [7, 8, 9, 10, 11]), (True, [7, 8, 9, 10, 11]), (False, [12, 13, 14, 15, 16])],
+)
+def test_whisper_hf_crisper_verbatim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verbatim: bool | None, prefix: list[int]
+) -> None:
+    asr = make_model(
+        tmp_path, monkeypatch, generation_config='{"begin_suppress_tokens": [2]}', tags=_VERBATIM + _INTENDED
+    )
     features = onnxruntime.OrtValue.ortvalue_from_numpy(np.zeros((2, 1), dtype=np.float32))
     monkeypatch.setattr(asr, "_encode", Mock(return_value=features))
-    monkeypatch.setattr(asr, "_create_state", Mock(return_value={}))
-    logits = np.eye(12, dtype=np.float32)
+    logits = np.eye(17, dtype=np.float32)
     decode = Mock(side_effect=[(logits[ids, None], {}) for ids in ([1, 3], [2, 6], [2, 2])])
     monkeypatch.setattr(asr, "_decode", decode)
 
-    results = asr.recognize_batch(np.zeros((2, 1600), dtype=np.float32), np.full(2, 1600, dtype=np.int64))
+    results = asr.recognize_batch(
+        np.zeros((2, 1600), dtype=np.float32), np.full(2, 1600, dtype=np.int64), verbatim=verbatim
+    )
 
     assert [(result.text, result.language) for result in results] == [("", "en"), ("[UH]", "de")]
     detection, transcription, _ = [call.args[0] for call in decode.call_args_list]
     np.testing.assert_array_equal(detection, [[0], [0]])
-    np.testing.assert_array_equal(transcription, [[7, 8, 9, 10, 11, 0, 1, 4, 5], [7, 8, 9, 10, 11, 0, 3, 4, 5]])
+    np.testing.assert_array_equal(transcription, [[*prefix, 0, 1, 4, 5], [*prefix, 0, 3, 4, 5]])
+
+
+@pytest.mark.parametrize("tags", [_VERBATIM, _INTENDED, _VERBATIM + _INTENDED[:-1]])
+def test_whisper_hf_partial_mode_tags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: tuple[str, ...]) -> None:
+    asr = make_model(tmp_path, monkeypatch, generation_config='{"begin_suppress_tokens": [2]}', tags=tags)
+    assert asr._verbatim_prefix is asr._intended_prefix is None
+    np.testing.assert_array_equal(asr._begin_suppress_tokens, [2])
 
 
 @pytest.mark.parametrize("mask_inputs", ["none", "vocab_mask", "required", "overridable"])
