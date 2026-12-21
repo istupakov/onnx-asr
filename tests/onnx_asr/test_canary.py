@@ -87,11 +87,11 @@ def step(*ids: int) -> tuple[OrtValue, OrtValue]:
 def test_canary_language_not_supported(option: str, code: str) -> None:
     asr = NemoConformerAED.__new__(NemoConformerAED)
     asr._tokens = {"<|en|>": 1, "<|pnc|>": 2, "<|itn|>": 3, "<|startofcontext|>": 4}
-    asr._encoder = Mock()
+    asr._preprocessor = Mock()
 
     with pytest.raises(LanguageNotSupportedError, match=f"'{code}'"):
-        asr._encode(np.zeros((1, 1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), **{option: code})
-    asr._encoder.io_binding.assert_not_called()
+        list(asr.recognize_batch(np.zeros((1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), **{option: code}))
+    asr._preprocessor.assert_not_called()
 
 
 @pytest.mark.parametrize("flash", [True, False])
@@ -294,3 +294,46 @@ def test_canary_decoder_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     encoder, decoder_call = sessions.call_args_list
     assert encoder.kwargs["providers"] == ["CUDAExecutionProvider"]
     assert decoder_call.kwargs["providers"] == ["CPUExecutionProvider"]
+
+
+def test_aed_generate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
+    model = make_model(tmp_path, monkeypatch, decoder, flash=True)
+    model.config["max_sequence_length"] = 5
+    # The first row stops immediately. The other reaches the length limit with a control token.
+    decoder.io_binding.return_value.get_outputs.side_effect = [step(1, 12), step(13, 7), step(12, 13)]
+    outputs = list(model._generate(*encoder_outputs(2), [2, 3]))
+    assert outputs == [(1, 12, -12), (1, 7, -7), (1, 13, -13)]
+    calls = decoder.io_binding.return_value.bind_cpu_input.call_args_list
+    assert [call.args[1].tolist() for call in calls] == [[[2, 3], [2, 3]], [[1], [12]], [[1], [7]]]
+
+
+def test_aed_compact_kv_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
+    decoder.get_inputs.return_value[0].shape[-1] = 32
+    model = make_model(tmp_path, monkeypatch, decoder, flash=False, layers=4)
+    model.config["decoder_kv_size"] = 32
+    assert model._decoder_shapes(2, 24000, "opt") == (
+        "input_ids:2x1,encoder_embeddings:2x301x512,encoder_mask:2x301,decoder_mems:8x2x32x32"
+    )
+    decoder.io_binding.return_value.get_outputs.return_value = step(1, 1)
+    assert list(model._generate(*encoder_outputs(2), [2])) == []
+    calls = decoder.io_binding.return_value.bind_ortvalue_input.call_args_list
+    cache = next(call.args[1] for call in calls if call.args[0] == "decoder_mems")
+    assert cache.shape() == [8, 2, 0, 32]
+
+
+def test_aed_extra_outputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
+    model = make_model(tmp_path, monkeypatch, decoder, flash=False)
+    binding = Mock()
+    monkeypatch.setattr(model, "_encoder", Mock(io_binding=Mock(return_value=binding)))
+    outputs = [*encoder_outputs(1), *encoder_outputs(1)]
+    binding.get_outputs.return_value = outputs
+    result = model._encode(
+        np.zeros((1, 128, 16), np.float32), np.array([16], np.int64), ("alignment_logits", "word_boundary_logits")
+    )
+    assert result == outputs
+    assert [call.args for call in binding.bind_output.call_args_list] == [
+        ("encoder_embeddings", "cuda", 0),
+        ("encoder_mask", "cuda", 0),
+        ("alignment_logits",),
+        ("word_boundary_logits",),
+    ]

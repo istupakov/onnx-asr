@@ -1,6 +1,5 @@
 """Whisper model implementations."""
 
-import codecs
 import json
 import re
 from abc import abstractmethod
@@ -16,7 +15,7 @@ from onnx_asr.asr import BaseAsr, TimestampedResult
 from onnx_asr.models.whisper_alignment import align_tokens
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, log_softmax
+from onnx_asr.utils import LanguageNotSupportedError, decode_utf8, is_float32_array, is_int32_array, log_softmax
 
 
 def _create_byte_decoder() -> dict[str, int]:
@@ -112,8 +111,7 @@ class _Whisper(BaseAsr):
             if eos.size:
                 ids = ids[: eos[0]]
             positions = [i for i, token in enumerate(ids) if token in self._vocab]
-            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            tokens = [decoder.decode(self._vocab[ids[i]], final=i == positions[-1]) for i in positions]
+            tokens = decode_utf8([self._vocab[ids[i]] for i in positions])
             logprobs = batch.logprobs[index, positions].tolist() if batch.logprobs is not None else None
             timestamps = None
             if batch.attention is not None:
@@ -228,12 +226,13 @@ class WhisperHf(_Whisper):
         self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
         self._decoder = create_onnx_session(model_files["decoder"], self.decoder_config)
         self._device_type, self._device_id = get_onnx_device(self._decoder)
-        verbatim_tags = [f"[verbatim_{i}]" for i in range(1, 6)]
-        self._verbatim_prefix = (
-            np.array([self._tokens[tag] for tag in verbatim_tags], dtype=np.int64)
-            if all(tag in self._tokens for tag in verbatim_tags)
-            else None
-        )
+
+        # CrisperWhisper 2.0 uses a complete pair of five-token prefixes.
+        self._verbatim_prefix = self._get_prefix("verbatim")
+        self._intended_prefix = self._get_prefix("intended")
+        if self._verbatim_prefix is None or self._intended_prefix is None:
+            self._verbatim_prefix = self._intended_prefix = None
+
         generation_config = self.config
         if (generation_file := model_files.get("generation_config")) is not None:
             with generation_file.open("rt", encoding="utf-8") as f:
@@ -245,6 +244,12 @@ class WhisperHf(_Whisper):
             (generation_config.get("begin_suppress_tokens") or []) if self._verbatim_prefix is None else [],
             dtype=np.int64,
         )
+
+    def _get_prefix(self, mode: str) -> npt.NDArray[np.int64] | None:
+        try:
+            return np.array([self._tokens[f"[{mode}_{i}]"] for i in range(1, 6)], dtype=np.int64)
+        except KeyError:
+            return None
 
     def _get_alignment_heads(self, heads: list[list[int]] | None) -> dict[str, list[int]]:
         if not heads:
@@ -331,9 +336,10 @@ class WhisperHf(_Whisper):
         /,
         **kwargs: object | None,
     ) -> _DecodedBatch:
-        if self._verbatim_prefix is not None:
-            verbatim_prefix = np.repeat(self._verbatim_prefix[None], len(tokens), axis=0)
-            tokens = np.hstack((verbatim_prefix, tokens))
+        prefix = self._intended_prefix if kwargs.get("verbatim") is False else self._verbatim_prefix
+        if prefix is not None:
+            tokens = np.hstack((np.tile(prefix, (len(tokens), 1)), tokens))
+
         state = self._create_state()
         prefix_length = tokens.shape[-1]
         max_tokens = max_length - prefix_length

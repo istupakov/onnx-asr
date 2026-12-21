@@ -128,98 +128,104 @@ property reports the detected or configured speech language when available.
 
 === "Canary"
 
-    Canary defaults to English:
+    Canary defaults to English. Set `language` to select another source language.
 
     ```py
     import onnx_asr
 
-    model = onnx_asr.load_model("nemo-canary-1b-v2")
-    print(model.recognize("english.wav"))
+    model = onnx_asr.load_model("nemo-canary-1b-v2").with_timestamps()
+    result = model.recognize("english.wav")
+    print(result.text, result.language)
+    print(model.recognize("french.wav", language="fr").text)
     ```
 
-    Set `language` to change the source language and
-    [`target_language`][onnx_asr.adapters.AsrAdapter.recognize(target_language)] to translate.
-    An unsupported target language also raises `LanguageNotSupportedError`.
+    `result.language` gives the source language. To translate, set
+    [`target_language`][onnx_asr.adapters.AsrAdapter.recognize(target_language)].
+    An unsupported target language raises `LanguageNotSupportedError`.
 
     ```py
-    # Transcribe French speech.
-    print(model.recognize("french.wav", language="fr"))
-    # Translate French speech into English.
-    print(model.recognize("french.wav", language="fr", target_language="en"))
+    result = model.recognize("french.wav", language="fr", target_language="en")
+    print(result.text, result.metadata["target_language"])
     ```
 
-    `result.language` gives the source language. For translations,
-    `result.metadata["target_language"]` gives the output language.
+=== "Cohere Transcribe 2"
+
+    Cohere detects the language by default. Set `language` to select one explicitly.
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("istupakov/cohere-transcribe-2.0-nano-onnx").with_timestamps()
+    result = model.recognize("test.wav")
+    print(result.text, result.language)
+    print(model.recognize("english.wav", language="en").text)
+    ```
+
+    `result.language` gives the selected code or `None` with automatic detection.
 
 === "GigaAM Multilingual v2"
 
-    GigaAM Multilingual v2 detects the language by default (`"auto"`):
+    GigaAM detects the language by default (`language="auto"`). Both raw and E2E
+    models accept a single code or a hyphen-separated combination.
 
     ```py
     import onnx_asr
 
-    model = onnx_asr.load_model("gigaam-multilingual-v2-e2e-rnnt")
-    print(model.recognize("test.wav"))
+    model = onnx_asr.load_model("gigaam-multilingual-v2-e2e-rnnt").with_timestamps()
+    result = model.recognize("test.wav")
+    print(result.text, result.language)
+    print(model.recognize("russian.wav", language="ru").text)
+    print(model.recognize("bilingual.wav", language="ru-en").text)
     ```
 
-    Both raw and E2E models accept individual languages or hyphen-separated combinations:
-
-    ```py
-    print(model.recognize("test.wav", language="ru"))
-    print(model.recognize("test.wav", language="ru-en"))
-    ```
-
-    `result.language` gives the selected language code or `None` for `"auto"`
-    and combinations such as `"ru-en"`.
+    `result.language` gives the selected code or `None` for `"auto"` and combinations
+    such as `"ru-en"`.
 
 === "SenseVoice"
 
-    SenseVoice detects the language by default (`"auto"`). To select a language,
-    pass `"zh"`, `"en"`, `"yue"`, `"ja"`, or `"ko"`.
+    SenseVoice detects the language by default (`language="auto"`). Set `language`
+    to `"zh"`, `"en"`, `"yue"`, `"ja"` or `"ko"` to select one explicitly.
 
     ```py
     import onnx_asr
 
-    model = onnx_asr.load_model("istupakov/sensevoice-small-onnx")
-    result = model.with_timestamps().recognize("test.wav")
+    model = onnx_asr.load_model("istupakov/sensevoice-small-onnx").with_timestamps()
+    result = model.recognize("test.wav")
     print(result.text, result.language)
+    print(model.recognize("english.wav", language="en").text)
     ```
 
     `result.language` gives the model's prediction or `None` for `nospeech`.
 
 === "Whisper"
 
-    Whisper detects the language by default:
+    Whisper detects the language by default. Set `language` to select one explicitly.
 
     ```py
     import onnx_asr
 
-    model = onnx_asr.load_model("whisper-base")
-    print(model.recognize("test.wav"))
-    ```
-
-    To select English explicitly:
-
-    ```py
-    print(model.recognize("test.wav", language="en"))
+    model = onnx_asr.load_model("whisper-base").with_timestamps()
+    result = model.recognize("test.wav")
+    print(result.text, result.language)
+    print(model.recognize("english.wav", language="en").text)
     ```
 
     `result.language` gives the detected or explicitly selected language.
 
 ### Text formatting
 
-Use [`pnc`][onnx_asr.adapters.AsrAdapter.recognize(pnc)] to control punctuation
-and capitalization. [`itn`][onnx_asr.adapters.AsrAdapter.recognize(itn)] controls
-inverse text normalization, which can turn spoken numbers such as "fifty" into "50".
+The available options depend on the model.
+
+- [`pnc`][onnx_asr.adapters.AsrAdapter.recognize(pnc)] controls punctuation and capitalization.
+- [`itn`][onnx_asr.adapters.AsrAdapter.recognize(itn)] controls inverse text normalization,
+  which can turn spoken numbers such as "fifty" into "50".
+- [`verbatim`][onnx_asr.adapters.AsrAdapter.recognize(verbatim)] controls whether to
+  preserve disfluencies such as hesitations and repetitions.
 
 === "Canary"
 
-    Canary defaults to `pnc=True` and `itn=False`. It passes the two settings
-    independently to the decoder. Use `pnc=False` to request lowercase text
-    without punctuation.
-
-    On Canary 1B v2, try `pnc=False` together with `itn=True` to get digits
-    for spoken numbers. The output may still include punctuation and capitals.
+    Canary defaults to `pnc=True` and `itn=False`. Use `pnc=False` to request
+    lowercase text without punctuation and `itn=True` to request digits.
 
     ```py
     import onnx_asr
@@ -228,12 +234,37 @@ inverse text normalization, which can turn spoken numbers such as "fifty" into "
     print(model.recognize("test.wav", pnc=False, itn=True))
     ```
 
+    Canary 1B v2 may still include punctuation and capitals.
     On Canary 180M Flash, `itn=True` can cause repeated characters or truncated output.
+
+=== "Cohere Transcribe 2"
+
+    Cohere defaults to `verbatim=True`. Use `verbatim=False` to request a
+    cleaned transcript (`clean` mode).
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("istupakov/cohere-transcribe-2.0-nano-onnx")
+    print(model.recognize("test.wav", verbatim=False))
+    ```
+
+=== "CrisperWhisper 2.0"
+
+    CrisperWhisper 2.0 defaults to `verbatim=True`. Use `verbatim=False` to
+    request a cleaned transcript (`intended` mode).
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("onnx-community/CrisperWhisper2.0_turbo-ONNX")
+    print(model.recognize("test.wav", verbatim=False))
+    ```
 
 === "SenseVoice"
 
-    SenseVoice enables inverse text normalization by default (`itn=True`).
-    To keep numbers as words, pass `itn=False`. SenseVoice ignores `pnc`.
+    SenseVoice defaults to `itn=True`. Use `itn=False` to keep numbers as words.
+    SenseVoice ignores `pnc`.
 
     ```py
     import onnx_asr
@@ -245,20 +276,39 @@ inverse text normalization, which can turn spoken numbers such as "fifty" into "
 ### Timestamps and log probabilities
 
 Use [`with_timestamps()`][onnx_asr.adapters.TextResultsAsrAdapter.with_timestamps]
-to get a [`TimestampedResult`][onnx_asr.asr.TimestampedResult]. Tokens,
-timestamps, and log probabilities are populated only when the model provides them:
+to get a [`TimestampedResult`][onnx_asr.asr.TimestampedResult].
+The lists `tokens`, `timestamps`, `end_timestamps` and `logprobs` use the same
+token indices. Times are in seconds. Unavailable fields are `None`.
 
 ```py
 import onnx_asr
 
 model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3").with_timestamps()
-print(model.recognize("test1.wav"))
+result = model.recognize("test.wav")
+print(result.tokens, result.timestamps, result.end_timestamps, result.logprobs)
 ```
 
-For Whisper token start times, use an export with cross-attention outputs and
-`alignment_heads` in `generation_config.json`, such as `onnx-community/whisper-base_timestamped`.
-Whisper returns `None` for `end_timestamps`. A token can be an empty string
-when a UTF-8 character spans multiple tokens.
+=== "Canary"
+
+    Canary Flash returns word intervals. Tokens in the same word share the
+    same start and end times. Canary v2 requires an alignment model for token
+    timestamps. Translations have no timestamps.
+
+=== "Cohere Transcribe 2"
+
+    Cohere returns word intervals. Tokens in the same word share the same
+    start and end times. Chinese and Japanese use token intervals instead.
+    If alignment fails, both `timestamps` and `end_timestamps` are `None`.
+
+=== "Whisper"
+
+    Whisper returns token start times when the export includes cross-attention
+    outputs and `alignment_heads` in `generation_config.json`. One example is
+    `onnx-community/whisper-base_timestamped`. The `end_timestamps` field is
+    always `None`.
+
+For Cohere and Whisper, a token can be an empty string when a UTF-8 character
+spans multiple tokens.
 
 ### Minimum audio duration
 
@@ -273,6 +323,10 @@ returns the maximum duration of a single ASR segment in seconds or `None` if unk
 With [VAD](#vad-voice-activity-detection), this limit applies to each segment.
 Exceeding a known limit raises [`AudioTooLongError`][onnx_asr.utils.AudioTooLongError].
 For Whisper, the limit is 30 seconds.
+
+For Cohere Transcribe 2, we recommend segments of up to 35 seconds.
+The model can skip speech in longer segments even when recognition succeeds.
+Use [VAD](#vad-voice-activity-detection) to split longer recordings.
 
 ## Long recordings and speech intervals { #vad-voice-activity-detection }
 

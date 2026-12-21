@@ -31,7 +31,7 @@ For automatic [TensorRT decoder profiles](inference-configuration.md#shape-profi
 the GigaAM RNN-T and NeMo RNN-T/TDT wrappers save `encoder_hidden_size`,
 `decoder_hidden_size` and `decoder_layers` in `config.json`. Older exports still
 work without these fields. Canary uses `decoder_hidden_size`, `decoder_layers`
-and `max_sequence_length`.
+and `max_sequence_length`. Cohere also saves `decoder_kv_size` for its attention cache.
 
 If the exporter saves weights in separate `.onnx.data` files, keep each file in
 the same directory as its corresponding `.onnx` file.
@@ -42,7 +42,7 @@ Optionally, simplify and optimize the exported ONNX graphs with [OnnxSlim](https
 
 ## INT8 and mixed FP16
 
-For NeMo Conformer, Canary, GigaAM v4, GigaAM Multilingual v2 and SenseVoice, run either
+For NeMo Conformer, Canary, Cohere Transcribe 2, GigaAM v4, GigaAM Multilingual v2 and SenseVoice, run either
 command from the repository root. For [Whisper ORT](#openai-whisper-with-onnxruntime-export),
 only FP16 uses this converter. Replace
 `model-dir` with the directory containing the FP32 graphs and `config.json`.
@@ -124,6 +124,29 @@ For other checkpoints, replace `v4_ctc` with `v4_rnnt` or `multilingual_v2_rnnt`
 Use a separate output directory for each checkpoint.
 
 The wrapper exports both raw and E2E heads in FP32 and saves the vocabularies and `config.json`.
+
+## Cohere Transcribe 2.0 Nano
+
+From the repository root, install the export dependencies.
+
+```sh
+pip install -e ".[cpu,hub]" torch "transformers>=5.27.1" onnx onnxscript
+```
+
+Pass the Hugging Face model ID or a local checkpoint directory.
+
+```py
+from wrappers.cohere import CohereASR
+
+CohereASR("CohereLabs/cohere-transcribe-2.0-nano").export("cohere-transcribe-2.0-nano-onnx")
+```
+
+The wrapper saves `encoder-model.onnx` and `decoder-model.onnx` in FP32.
+Keep `config.json`, `vocab.txt` and `alignment.json` in the same directory for all
+variants. The encoder provides both outputs needed for word timestamps.
+
+Use the [precision converter](#int8-and-mixed-fp16) for INT8 on CPU or mixed
+FP16 on CUDA and TensorRT.
 
 ## SenseVoiceSmall
 

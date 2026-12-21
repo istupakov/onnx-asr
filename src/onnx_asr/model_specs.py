@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Literal, TypeAlias, Unpack
 
+from onnx_asr.models.cohere import CohereTranscribe
 from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc, GigaamV4E2eCtc
 from onnx_asr.models.gigaam_vad import GigaamVad
@@ -53,6 +54,7 @@ AsrNames = Literal[
 """Supported ASR model names (can be automatically downloaded from the Hugging Face)."""
 
 AsrTypeNames = Literal[
+    "cohere-transcribe-2",
     "kaldi-rnnt",
     "lite-whisper",
     "nemo-conformer-ctc",
@@ -83,7 +85,8 @@ VadTypeNames = Literal["pyannote"]
 """Supported VAD model types."""
 
 AsrTypes: TypeAlias = (
-    GigaamV2Ctc
+    CohereTranscribe
+    | GigaamV2Ctc
     | GigaamV2Rnnt
     | KaldiTransducer
     | NemoConformerCtc
@@ -250,6 +253,15 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     "alphacep/vosk-model-ru": _KALDI_RNNT,
     "alphacep/vosk-model-small-ru": _KALDI_RNNT,
     "alphacep/vosk-model-tajik": _KALDI_RNNT,
+    "cohere-transcribe-2": ModelSpec(
+        CohereTranscribe,
+        _file_patterns(
+            {"encoder": "encoder-model", "decoder": "decoder-model"},
+            vocab="vocab.txt",
+            config="config.json",
+            alignment="alignment.json",
+        ),
+    ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,

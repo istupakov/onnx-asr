@@ -1,8 +1,9 @@
 """Utils for ASR."""
 
+import codecs
 import sys
 import wave
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from itertools import groupby, islice
 from operator import itemgetter
 from pathlib import Path
@@ -13,6 +14,12 @@ import numpy.typing as npt
 
 SampleRates = Literal[8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
 """Supported sample rates."""
+
+
+def decode_utf8(pieces: Sequence[bytes]) -> list[str]:
+    """Decode split UTF-8 characters while keeping one output entry per token."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    return [decoder.decode(piece, final=i == len(pieces) - 1) for i, piece in enumerate(pieces)]
 
 
 def read_model_card(path: Path) -> dict[str, object]:
