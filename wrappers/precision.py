@@ -170,10 +170,17 @@ def _cohere_alignment_nodes(source: Path) -> list[str]:
 
 
 def convert_int8(source: Path, target: Path, *, kind: str) -> None:
-    """Quantize MatMul and transducer LSTM weights per channel."""
+    """Quantize an ASR graph or a Whisper subgraph before BeamSearch assembly."""
+    whisper = kind == "whisper-ort"
+    gigaam = kind.startswith("gigaam")
+    is_joint = gigaam and source.stem.endswith("_joint")
     ops = ["MatMul"]
     exclude = []
-    if kind == "cohere-transcribe-2" and source.stem == "encoder-model":
+    if whisper:
+        ops.extend(["Gemm", "Gather"])
+        # Keep positional embeddings in FP32 in both decoder passes.
+        exclude = ["/decoder/embed_positions/Gather", "/decoder/decoder/embed_positions/Gather"]
+    elif kind == "cohere-transcribe-2" and source.stem == "encoder-model":
         exclude = _cohere_alignment_nodes(source)
     if source.stem == "decoder_joint-model":
         ops.append("LSTM")
@@ -181,19 +188,22 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
         prepared = Path(tmp) / source.name
         if kind == "nemo-conformer-aed" and source.stem != "decoder-model":
             _prepare_canary(source, prepared)
-        elif source.stem.endswith("_decoder"):
+        elif gigaam and source.stem.endswith("_decoder"):
             # Fold the slices and concatenations that build GigaAM LSTM weights.
             ops.append("LSTM")
             quant_pre_process(source, prepared, skip_symbolic_shape=True)
         else:
             prepared = source
+        # Limit signed per-channel weights to avoid saturation on x86 without VNNI.
+        # Whisper loses accuracy with reduced-range per-tensor quantization.
         quantize_dynamic(
             prepared,
             target,
             op_types_to_quantize=ops,
             nodes_to_exclude=exclude,
-            weight_type=QuantType.QUInt8 if source.stem.endswith("_joint") else QuantType.QInt8,
-            per_channel=True,
+            weight_type=QuantType.QUInt8 if is_joint else QuantType.QInt8,
+            per_channel=not whisper,
+            reduce_range=not whisper and not is_joint,
         )
     nemo_encoder = kind.startswith("nemo-conformer") and source.stem != "decoder-model"
     if not nemo_encoder and kind != "cohere-transcribe-2":

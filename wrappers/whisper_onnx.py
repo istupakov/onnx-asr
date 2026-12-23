@@ -9,8 +9,9 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import onnx
 from onnx import helper, numpy_helper
-from onnxruntime.quantization import quantize_dynamic
 from onnxruntime.transformers.models.whisper import convert_to_onnx as ort
+
+from wrappers.precision import convert_int8
 
 
 def _default_masks(graph: onnx.GraphProto) -> None:
@@ -43,18 +44,6 @@ def _default_masks(graph: onnx.GraphProto) -> None:
         graph.node.insert(index, node)
 
 
-def _quantize(source: Path) -> Path:
-    target = source.with_suffix(".int8.onnx")
-    # Keep positional embeddings in FP32 in both decoder passes.
-    quantize_dynamic(
-        source,
-        target,
-        op_types_to_quantize=["MatMul", "Gemm", "Gather"],
-        nodes_to_exclude=["/decoder/embed_positions/Gather", "/decoder/decoder/embed_positions/Gather"],
-    )
-    return target
-
-
 def export_whisper(checkpoint: Path, directory: Path, *, int8: bool = False) -> None:
     """Export Whisper and its tokenizer from a local Hugging Face checkpoint."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -82,10 +71,15 @@ def export_whisper(checkpoint: Path, directory: Path, *, int8: bool = False) -> 
             verbose=False,
             use_forced_decoder_ids=True,
         )
+        if int8:
+            quantized = []
+            for source in map(Path, paths):
+                target = source.with_suffix(".int8.onnx")
+                convert_int8(source, target, kind="whisper-ort")
+                quantized.append(str(target))
+            paths = quantized
         # ORT exports the decoder first, then the encoder with the initial decoder pass.
-        decoder, encoder = map(Path, paths)
-        args.decoder_path = str(_quantize(decoder) if int8 else decoder)
-        args.encoder_path = str(_quantize(encoder) if int8 else encoder)
+        args.decoder_path, args.encoder_path = paths
         args.beam_model_output_dir = str(Path(tmp) / "beamsearch.onnx")
         ort.chain_model(args)
         model = onnx.load(args.beam_model_output_dir)
