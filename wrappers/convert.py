@@ -1,4 +1,4 @@
-"""Convert NeMo, GigaAM, SenseVoice and Cohere to INT8 or mixed FP16, and Whisper ORT to mixed FP16."""
+"""Convert exported ASR graphs to mixed FP16 or dynamic INT8."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ def _sources(directory: Path, kind: str) -> list[Path]:
         return sorted(
             p for p in directory.glob("*.onnx") if p.stem.startswith(("v4_", "multilingual_v2_")) and "." not in p.stem
         )
-    if kind == "cohere-transcribe-2":
+    if kind in ("cohere-transcribe-2", "qwen3-asr"):
         return [directory / "encoder-model.onnx", directory / "decoder-model.onnx"]
     if kind == "nemo-conformer-aed":
         return [

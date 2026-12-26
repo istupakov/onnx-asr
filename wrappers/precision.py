@@ -13,13 +13,38 @@ from onnxruntime.transformers.onnx_model import OnnxModel
 
 # AED models share FP16 embeddings and KV cache on device. Keep host inputs and scores in FP32.
 _FP32_IO = {
+    "qwen3-asr": ["features", "logprobs", "token_logprobs"],
     "nemo-conformer-aed": ["audio_signal", "logits", "logprobs"],
     "cohere-transcribe-2": ["audio_signal", "logits", "alignment_logits", "word_boundary_logits"],
 }
 
 
+def _qwen_decoder_fp32_nodes(graph: onnx.GraphProto) -> list[str]:
+    """Follow the exported RMSNorm and rotary paths independently of layer count and node order."""
+    producers = {output: node for node in graph.node for output in node.output}
+    protected = set()
+    for node in graph.node:
+        if node.op_type == "LogSoftmax":
+            protected.add(node.name)
+        elif node.op_type in ("Div", "Cos", "Sin"):
+            # RMSNorm ends before the learned scale. RoPE ends before rotating Q and K.
+            path = ("Sqrt", "Add", "ReduceMean", "Pow") if node.op_type == "Div" else ("Concat", "Mul", "Cast")
+            protected.add(node.name)
+            value = node.input[-1]
+            for op in path:
+                parent = producers.get(value)
+                if parent is None or parent.op_type != op:
+                    msg = f"Expected {op} producing {value} in Qwen3-ASR decoder"
+                    raise ValueError(msg)
+                protected.add(parent.name)
+                value = parent.input[0]
+    return [node.name for node in graph.node if node.name in protected]
+
+
 def _fp32_nodes(model: onnx.ModelProto, source: Path, kind: str) -> list[str]:
     """Keep numerically sensitive parts of the graph in FP32."""
+    if kind == "qwen3-asr" and source.name == "decoder-model.onnx":
+        return _qwen_decoder_fp32_nodes(model.graph)
     blocked = []
     if kind == "nemo-conformer-ctc" or (
         kind == "nemo-conformer"
@@ -65,12 +90,12 @@ def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
         keep_io_types=_FP32_IO.get(kind, True),
         disable_shape_infer=True,
         op_block_list=DEFAULT_OP_BLOCK_LIST
-        if kind in ("whisper-ort", "cohere-transcribe-2")
+        if kind in ("whisper-ort", "cohere-transcribe-2", "qwen3-asr")
         else [*DEFAULT_OP_BLOCK_LIST, "Conv"],
         node_block_list=blocked,
     )
     graph = OnnxModel(model)
-    if kind == "cohere-transcribe-2":
+    if kind in ("cohere-transcribe-2", "qwen3-asr"):
         # The export already has dtype information. ORT symbolic inference fails on its dynamic shapes.
         graph.disable_shape_inference()
     if blocked:
@@ -83,7 +108,22 @@ def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
     for value in model.graph.value_info:
         if value.name in weights:
             value.type.tensor_type.elem_type = weights[value.name]
-    onnx.save(graph.model, target)
+    # ByteSize() itself can fail above 2 GiB. Leave room for graph metadata.
+    if kind == "qwen3-asr" and sum(len(w.raw_data) for w in model.graph.initializer) >= 2_000_000_000:
+        _save_external(graph.model, target)
+    else:
+        onnx.save(graph.model, target)
+
+
+def _save_external(model: onnx.ModelProto, target: Path) -> None:
+    """Stage both files so repeated conversion never appends to existing weights."""
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        output = Path(tmp) / target.name
+        data = output.with_suffix(".onnx.data")
+        onnx.save_model(model, output, save_as_external_data=True, location=data.name, size_threshold=1024)
+        onnx.checker.check_model(str(output), full_check=True)
+        data.replace(target.with_suffix(".onnx.data"))
+        output.replace(target)
 
 
 def _pack_fp16(weight: onnx.TensorProto, suffix: str) -> onnx.NodeProto:
@@ -169,11 +209,86 @@ def _cohere_alignment_nodes(source: Path) -> list[str]:
     raise ValueError(msg)
 
 
+def _matmul_weights(producers: dict[str, onnx.NodeProto], output: str) -> tuple[str, str, str]:
+    """Find the weight, scale and zero point in ORT's Cast(MatMulInteger) * (x_scale * w_scale)."""
+    result = producers[output]
+    cast, scales = (producers[name] for name in result.input)
+    product = producers[cast.input[0]]
+    if (result.op_type, cast.op_type, scales.op_type, product.op_type) != ("Mul", "Cast", "Mul", "MatMulInteger"):
+        msg = f"Expected a dynamically quantized MatMul producing {output}"
+        raise ValueError(msg)
+    return product.input[1], scales.input[1], product.input[3]
+
+
+def _weight_only_matmul(graph: onnx.GraphProto, producers: dict[str, onnx.NodeProto], node: onnx.NodeProto) -> None:
+    """Restore the original MatMul with FP32 activations and ORT's per-channel INT8 weights."""
+    output = node.output[0]
+    weights = _matmul_weights(producers, output)
+    graph.node.append(helper.make_node("DequantizeLinear", weights, [node.input[1]], axis=1))
+    producers[output].CopyFrom(node)
+
+
+def _share_embedding_weights(
+    original: onnx.GraphProto, graph: onnx.GraphProto, producers: dict[str, onnx.NodeProto]
+) -> None:
+    """Store one row per token for the LM head and gather only the requested rows and scales."""
+    (head,) = [n for n in original.node if n.op_type == "Gemm"]
+    (lookup,) = [n for n in graph.node if n.op_type == "Gather" and n.input[0] == head.input[1]]
+    codes, scale, zero = _matmul_weights(producers, head.output[0])
+    tensors = {w.name: w for w in graph.initializer}
+    if numpy_helper.to_array(tensors[zero]).any() or list(tensors[scale].dims) != [tensors[codes].dims[1]]:
+        msg = "Expected symmetric per-token INT8 weights for the Qwen3-ASR LM head"
+        raise ValueError(msg)
+    rows = codes + "_rows"
+    tensors[codes].CopyFrom(numpy_helper.from_array(numpy_helper.to_array(tensors[codes]).T, rows))
+    ids, embedding = lookup.input[1], lookup.output[0]
+    lookup.input[0] = rows
+    lookup.output[0] = embedding + "_int8"
+    graph.initializer.append(helper.make_tensor("embedding_axes", onnx.TensorProto.INT64, [1], [-1]))
+    graph.node.extend(
+        [
+            helper.make_node("Transpose", [rows], [codes], perm=[1, 0]),
+            helper.make_node("Gather", [scale, ids], ["embedding_scales"]),
+            helper.make_node("Unsqueeze", ["embedding_scales", "embedding_axes"], ["embedding_factor"]),
+            helper.make_node("Cast", [lookup.output[0]], ["embedding_values"], to=onnx.TensorProto.FLOAT),
+            helper.make_node("Mul", ["embedding_values", "embedding_factor"], [embedding]),
+        ]
+    )
+
+
+def _finish_qwen_int8(source: Path, quantized: Path, target: Path) -> None:
+    """Keep activations in FP32 for encoder projections and decoder down_proj."""
+    original = onnx.load(source, load_external_data=False).graph
+    model = onnx.load(quantized)
+    graph = model.graph
+    producers = {output: node for node in graph.node for output in node.output}
+    weights = {w.name for w in original.initializer}
+    projections = [n for n in original.node if n.op_type == "MatMul" and n.input[1] in weights]
+    if source.stem == "decoder-model":
+        projections = [
+            node
+            for node in projections
+            if any(p.key == "namespace" and ".mlp.down_proj:" in p.value for p in node.metadata_props)
+        ]
+        if not projections or len(projections) != sum(i.name.startswith("past_key.") for i in original.input):
+            msg = "Expected one down_proj per Qwen3-ASR decoder layer"
+            raise ValueError(msg)
+        _share_embedding_weights(original, graph, producers)
+    for node in projections:
+        _weight_only_matmul(graph, producers, node)
+
+    optimized = OnnxModel(model)
+    optimized.prune_graph(allow_remove_graph_inputs=False)
+    optimized.topological_sort()
+    onnx.save(model, target)
+
+
 def convert_int8(source: Path, target: Path, *, kind: str) -> None:
     """Quantize an ASR graph or a Whisper subgraph before BeamSearch assembly."""
     whisper = kind == "whisper-ort"
     gigaam = kind.startswith("gigaam")
     is_joint = gigaam and source.stem.endswith("_joint")
+    qwen = kind == "qwen3-asr"
     ops = ["MatMul"]
     exclude = []
     if whisper:
@@ -194,17 +309,23 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
             quant_pre_process(source, prepared, skip_symbolic_shape=True)
         else:
             prepared = source
+        # The intermediate decoder still contains the FP32 embedding and can exceed 2 GiB.
+        quantized = Path(tmp) / target.name if qwen else target
         # Limit signed per-channel weights to avoid saturation on x86 without VNNI.
         # Whisper loses accuracy with reduced-range per-tensor quantization.
         quantize_dynamic(
             prepared,
-            target,
+            quantized,
+            use_external_data_format=qwen and source.stem == "decoder-model",
             op_types_to_quantize=ops,
             nodes_to_exclude=exclude,
             weight_type=QuantType.QUInt8 if is_joint else QuantType.QInt8,
             per_channel=not whisper,
             reduce_range=not whisper and not is_joint,
         )
+        if qwen:
+            _finish_qwen_int8(source, quantized, target)
+            return
     nemo_encoder = kind.startswith("nemo-conformer") and source.stem != "decoder-model"
     if not nemo_encoder and kind != "cohere-transcribe-2":
         return

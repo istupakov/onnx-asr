@@ -13,7 +13,7 @@ import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import AudioTooLongError, AudioTooShortError, log_softmax, read_model_card
+from onnx_asr.utils import AudioTooLongError, AudioTooShortError, log_softmax, read_model_card, read_vocab
 
 S = TypeVar("S")
 
@@ -165,10 +165,7 @@ class _AsrWithVocab(BaseAsr):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
 
         if "vocab" in model_files:
-            with Path(model_files["vocab"]).open("rt", encoding="utf-8") as f:
-                self._vocab = {
-                    int(id): token.replace("\u2581", " ") for token, id in (line.strip("\n").split(" ") for line in f)
-                }
+            self._vocab = {i: token.replace("\u2581", " ") for i, token in read_vocab(model_files["vocab"])}
             self._vocab_size = len(self._vocab)
             if (blank_idx := next((id for id, token in self._vocab.items() if token == "<blk>"), None)) is not None:
                 self._blank_idx = blank_idx
