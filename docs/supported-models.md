@@ -101,6 +101,14 @@ and [word-level timestamps](usage.md#timestamps-and-log-probabilities).
 |---|---|---|---|---|
 | [`istupakov/cohere-transcribe-2.0-nano-onnx`](https://huggingface.co/istupakov/cohere-transcribe-2.0-nano-onnx) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | [14 languages](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | **FP32** (default), `int8`, `fp16` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 
+### Qwen3-ASR
+
+Qwen3-ASR detects the language automatically or accepts a [language code](usage.md#language-selection).
+
+| Model ID | Original model | Languages | ONNX exports | License |
+|---|---|---|---|---|
+| [`istupakov/qwen3-asr-0.6b-onnx`](https://huggingface.co/istupakov/qwen3-asr-0.6b-onnx) | [Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf) | 30 languages | **FP32** (default), `int8`, `fp16` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+
 ### SenseVoice
 
 SenseVoiceSmall combines multilingual speech recognition with language detection,
@@ -135,6 +143,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-tdt` for NeMo Conformer/FastConformer/Parakeet with TDT decoder
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
 * `cohere-transcribe-2` for Cohere Transcribe 2 with Transformer decoder
+* `qwen3-asr` for Qwen3-ASR with Transformer decoder
 * `sensevoice` for SenseVoice with CTC decoder
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
