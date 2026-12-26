@@ -15,16 +15,14 @@ from onnx_asr.asr import AsrConfig, BaseAsr, TimestampedResult
 from onnx_asr.models.whisper_alignment import align_tokens
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import LanguageNotSupportedError, decode_utf8, is_float32_array, is_int32_array, log_softmax
-
-
-def _create_byte_decoder() -> dict[str, int]:
-    """Map GPT-2 byte-level BPE characters back to bytes."""
-    codes = [*range(33, 127), *range(161, 173), *range(174, 256)]
-    decoder = {chr(i): i for i in codes}
-    missing = (i for i in range(256) if chr(i) not in decoder)
-    decoder.update((chr(i), b) for i, b in enumerate(missing, 256))
-    return decoder
+from onnx_asr.utils import (
+    LanguageNotSupportedError,
+    decode_byte_vocab,
+    decode_utf8,
+    is_float32_array,
+    is_int32_array,
+    log_softmax,
+)
 
 
 class _DecodedBatch(NamedTuple):
@@ -65,12 +63,7 @@ class _Whisper(BaseAsr):
         }
         self._language_token_ids = np.array(sorted(self._language_tokens.values()), dtype=np.int64)
         self._language_codes = {token_id: code for code, token_id in self._language_tokens.items()}
-        byte_decoder = _create_byte_decoder()
-        self._vocab = {
-            id: bytes(byte_decoder[c] for c in token)
-            for token, id in self._tokens.items()
-            if not token.startswith("<|")
-        }
+        self._vocab = decode_byte_vocab((i, token) for token, i in self._tokens.items() if not token.startswith("<|"))
         self._bos_token_id = self._tokens["<|startoftranscript|>"]
         self._eos_token_id = self._tokens["<|endoftext|>"]
         self._transcribe_input = np.array(

@@ -12,6 +12,7 @@ from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 from onnx_asr.models.pyannote import PyAnnoteVad
+from onnx_asr.models.qwen import Qwen3Asr
 from onnx_asr.models.sensevoice import SenseVoice
 from onnx_asr.models.silero import SileroVad
 from onnx_asr.models.ten import TenVad
@@ -61,6 +62,7 @@ AsrTypeNames = Literal[
     "nemo-conformer-rnnt",
     "nemo-conformer-tdt",
     "nemo-conformer-aed",
+    "qwen3-asr",
     "sensevoice",
     "t-one-ctc",
     "vosk",
@@ -92,6 +94,7 @@ AsrTypes: TypeAlias = (
     | NemoConformerCtc
     | NemoConformerRnnt
     | NemoConformerAED
+    | Qwen3Asr
     | SenseVoice
     | TOneCtc
     | Wav2Vec2Ctc
@@ -260,6 +263,12 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
             vocab="vocab.txt",
             config="config.json",
             alignment="alignment.json",
+        ),
+    ),
+    "qwen3-asr": ModelSpec(
+        Qwen3Asr,
+        _file_patterns(
+            {"encoder": "encoder-model", "decoder": "decoder-model"}, vocab="vocab.txt", config="config.json"
         ),
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),

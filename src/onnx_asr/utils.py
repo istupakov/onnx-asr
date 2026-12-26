@@ -3,7 +3,7 @@
 import codecs
 import sys
 import wave
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from itertools import groupby, islice
 from operator import itemgetter
 from pathlib import Path
@@ -14,6 +14,23 @@ import numpy.typing as npt
 
 SampleRates = Literal[8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
 """Supported sample rates."""
+
+
+def read_vocab(path: Path) -> Iterator[tuple[int, str]]:
+    """Yield token IDs and raw token strings from vocab.txt."""
+    with path.open("rt", encoding="utf-8") as f:
+        for line in f:
+            token, index = line.rstrip("\n").split(" ")
+            yield int(index), token
+
+
+def decode_byte_vocab(vocab: Iterable[tuple[int, str]]) -> dict[int, bytes]:
+    """Convert GPT-2 byte-level BPE tokens to their original bytes."""
+    codes = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    decoder = {chr(i): i for i in codes}
+    missing = (i for i in range(256) if chr(i) not in decoder)
+    decoder.update((chr(i), b) for i, b in enumerate(missing, 256))
+    return {i: bytes(decoder[c] for c in token) for i, token in vocab}
 
 
 def decode_utf8(pieces: Sequence[bytes]) -> list[str]:
