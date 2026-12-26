@@ -28,11 +28,20 @@ def test_max_audio_duration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert model.with_vad(vad).with_timestamps().max_audio_duration_s == expected
 
 
-def test_max_audio_duration_uses_model_sample_rate() -> None:
+def _tone_model() -> TOneCtc:
     asr = TOneCtc.__new__(TOneCtc)
-    asr.config = {}
+    asr.config = {
+        "encoder_params": {"reduction_kernel_size": 3},
+        "decoder_params": {"vocabulary": ["a"]},
+        "pad_token_id": 1,
+    }
+    return asr
+
+
+def test_max_audio_duration_uses_model_sample_rate() -> None:
+    asr = _tone_model()
     assert asr.max_audio_duration_s is None
-    asr.config = {"max_audio_samples": 8_000}
+    asr.config["max_audio_samples"] = 8_000
     assert asr.max_audio_duration_s == 1.0
 
 
@@ -45,16 +54,15 @@ def test_whisper_max_audio_duration(cls: type[WhisperHf] | type[WhisperOrt]) -> 
 
 @pytest.mark.parametrize(("cls", "minimum"), [(TOneCtc, 800), (WhisperHf, 1600)])
 def test_min_audio_duration(cls: type[TOneCtc] | type[WhisperHf], minimum: int) -> None:
-    asr = cls.__new__(cls)
-    asr.config = {}
+    asr = _tone_model() if cls is TOneCtc else cls.__new__(cls)
     asr._check_audio_duration(np.array([minimum], dtype=np.int64))
     with pytest.raises(AudioTooShortError, match=r"minimum .*0\.1 s"):
         asr._check_audio_duration(np.array([minimum, minimum - 1], dtype=np.int64))
 
 
 def test_audio_limit_after_resampling(monkeypatch: pytest.MonkeyPatch) -> None:
-    asr = TOneCtc.__new__(TOneCtc)
-    asr.config = {"max_audio_samples": 8_000}
+    asr = _tone_model()
+    asr.config["max_audio_samples"] = 8_000
     preprocess = Mock(return_value=(None, None))
     asr._preprocessor = preprocess
     monkeypatch.setattr(asr, "_encode", Mock(return_value=(None, None)))

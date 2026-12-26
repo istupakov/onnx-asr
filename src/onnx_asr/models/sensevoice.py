@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import NotRequired
 
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import TimestampedResult, _AsrWithVocab, _ctc_decode
+from onnx_asr.asr import AsrConfig, TimestampedResult, _AsrWithVocab, _ctc_decode
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor, ScaledPreprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
@@ -14,8 +15,18 @@ from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64
 _PROMPTS = ("language", "emotion", "event", "textnorm")
 
 
+class _SenseVoiceConfig(AsrConfig):
+    features_size: NotRequired[int]
+    subsampling_factor: int
+    language_slots: dict[str, int]
+    default_language: NotRequired[str]
+    textnorm: dict[str, int]
+
+
 class SenseVoice(_AsrWithVocab):
     """SenseVoice model with per-recording prompts and frame-level top-1 predictions."""
+
+    config: _SenseVoiceConfig
 
     def __init__(  # noqa: D107
         self,

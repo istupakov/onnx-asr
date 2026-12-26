@@ -6,14 +6,20 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithCtcDecoding
+from onnx_asr.asr import AsrConfig, _AsrWithCtcDecoding
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 
+class _Wav2Vec2Config(AsrConfig, total=False):
+    subsampling_factor: int
+
+
 class Wav2Vec2Ctc(_AsrWithCtcDecoding):
     """Wav2Vec2 CTC model implementation (HuggingFace wav2vec2 / XLS-R fine-tunes)."""
+
+    config: _Wav2Vec2Config
 
     def __init__(  # noqa: D107
         self,

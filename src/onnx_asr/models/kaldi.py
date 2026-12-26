@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithTransducerDecoding, _concat_batch
+from onnx_asr.asr import AsrConfig, _AsrWithTransducerDecoding, _concat_batch
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float32_array, is_int64_array
@@ -15,8 +15,16 @@ from onnx_asr.utils import is_float32_array, is_int64_array
 _STATE_TYPE = dict[tuple[int, ...], npt.NDArray[np.float32]]
 
 
+class _KaldiConfig(AsrConfig, total=False):
+    features_size: int
+    subsampling_factor: int
+    max_tokens_per_step: int
+
+
 class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
     """Kaldi Transducer model implementation."""
+
+    config: _KaldiConfig
 
     CONTEXT_SIZE = 2
 

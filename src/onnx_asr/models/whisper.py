@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 from onnxruntime import OrtValue
 
-from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.asr import AsrConfig, BaseAsr, TimestampedResult
 from onnx_asr.models.whisper_alignment import align_tokens
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
@@ -33,7 +33,18 @@ class _DecodedBatch(NamedTuple):
     attention: list[npt.NDArray[np.float32]] | None = None
 
 
+class _WhisperConfig(AsrConfig, total=False):
+    features_size: int
+    num_mel_bins: int
+    median_filter_width: int
+    alignment_heads: list[list[int]]
+    suppress_tokens: list[int] | None
+    begin_suppress_tokens: list[int] | None
+
+
 class _Whisper(BaseAsr):
+    config: _WhisperConfig
+
     def __init__(
         self,
         model_files: dict[str, Path],

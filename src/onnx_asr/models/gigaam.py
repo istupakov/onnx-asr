@@ -7,6 +7,7 @@ import numpy as np
 import numpy.typing as npt
 
 from onnx_asr.asr import (
+    AsrConfig,
     TimestampedResult,
     _AsrWithCtcDecoding,
     _AsrWithDecoding,
@@ -18,7 +19,21 @@ from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, is_int64_array
 
 
+class _GigaamConfig(AsrConfig, total=False):
+    version: str
+    features_size: int
+    subsampling_factor: int
+    max_tokens_per_step: int
+    encoder_hidden_size: int
+    decoder_layers: int
+    decoder_hidden_size: int
+    language_slots: dict[str, int]
+    default_language: str
+
+
 class _GigaamV2(_AsrWithDecoding):
+    config: _GigaamConfig
+
     @property
     def _preprocessor_name(self) -> str:
         assert self.config.get("features_size", 64) == 64

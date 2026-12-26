@@ -12,6 +12,7 @@ import numpy.typing as npt
 from onnxruntime import OrtValue
 
 from onnx_asr.asr import (
+    AsrConfig,
     TimestampedResult,
     _AsrWithCtcDecoding,
     _AsrWithTransducerDecoding,
@@ -24,7 +25,20 @@ from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 
+class _NemoConfig(AsrConfig, total=False):
+    features_size: int
+    subsampling_factor: int
+    max_tokens_per_step: int
+    encoder_hidden_size: int
+    decoder_layers: int
+    decoder_hidden_size: int
+    decoder_kv_size: int
+    max_sequence_length: int
+
+
 class _NemoConformer(_AsrWithVocab):
+    config: _NemoConfig
+
     _strip_space_before_punct = True
 
     @cached_property
