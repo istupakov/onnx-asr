@@ -49,20 +49,7 @@ class AsrConfig(TypedDict, total=False):
     """Config for ASR model."""
 
     model_type: str
-    features_size: int
-    subsampling_factor: int
     max_audio_samples: int
-    max_tokens_per_step: int
-    max_sequence_length: int
-    encoder_hidden_size: int
-    decoder_layers: int
-    decoder_hidden_size: int
-    decoder_kv_size: int
-    language_slots: dict[str, int]
-    default_language: str
-    textnorm: dict[str, int]
-    median_filter_width: int
-    alignment_heads: list[list[int]]
 
 
 class Asr(Protocol):

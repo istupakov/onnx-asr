@@ -9,14 +9,20 @@ import numpy.typing as npt
 
 from onnx_asr.asr import TimestampedResult
 from onnx_asr.models.cohere_alignment import CohereAlignment
-from onnx_asr.models.nemo import _ConformerAED
+from onnx_asr.models.nemo import _ConformerAED, _NemoConfig
 from onnx_asr.onnx import OnnxSessionOptions
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, decode_utf8
 
 
+class _CohereConfig(_NemoConfig):
+    language_slots: dict[str, int]
+
+
 class CohereTranscribe(_ConformerAED):
     """Cohere Transcribe 2 and Nano."""
+
+    config: _CohereConfig
 
     def __init__(
         self,

@@ -2,19 +2,35 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithCtcDecoding
+from onnx_asr.asr import AsrConfig, _AsrWithCtcDecoding
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import is_float16_array, is_float32_array
 
 
+class _EncoderParams(TypedDict):
+    reduction_kernel_size: int
+
+
+class _DecoderParams(TypedDict):
+    vocabulary: list[str]
+
+
+class _TOneConfig(AsrConfig):
+    encoder_params: _EncoderParams
+    decoder_params: _DecoderParams
+    pad_token_id: int
+
+
 class TOneCtc(_AsrWithCtcDecoding):
     """T-one CTC model implementation."""
+
+    config: _TOneConfig
 
     def __init__(  # noqa: D107
         self,
@@ -30,9 +46,9 @@ class TOneCtc(_AsrWithCtcDecoding):
         self._chunk_size = shapes["signal"][1]
         self._state_size = shapes["state"][1]
 
-        self._vocab: dict[int, str] = dict(enumerate(self.config["decoder_params"]["vocabulary"]))  # type: ignore[typeddict-item]
+        self._vocab: dict[int, str] = dict(enumerate(self.config["decoder_params"]["vocabulary"]))
         self._vocab_size = len(self._vocab) + 1
-        self._blank_idx = int(self.config["pad_token_id"])  # type: ignore[typeddict-item]
+        self._blank_idx = int(self.config["pad_token_id"])
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
@@ -48,7 +64,7 @@ class TOneCtc(_AsrWithCtcDecoding):
 
     @property
     def _subsampling_factor(self) -> int:
-        return int(self.config["encoder_params"]["reduction_kernel_size"])  # type: ignore[typeddict-item]
+        return int(self.config["encoder_params"]["reduction_kernel_size"])
 
     def _encoder_shapes(self, **kwargs: int) -> str:
         return "signal:{batch}x2400x1,state:{batch}x219729".format(**kwargs)
