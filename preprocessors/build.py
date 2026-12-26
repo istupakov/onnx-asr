@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import onnxscript
 
-from preprocessors import gigaam, kaldi, nemo, resample, ten, whisper
+from preprocessors import gigaam, kaldi, nemo, qwen, resample, ten, whisper
 
 
 def save_onnx(function: onnxscript.OnnxFunction[..., Any], filename: Path, version: str) -> None:
@@ -38,6 +38,7 @@ def create_preprocessors(*, conv: bool = False) -> dict[str, onnxscript.OnnxFunc
         "nemo80": nemo.create_preprocessor(80, conv=conv),
         "nemo80_vad": nemo.create_preprocessor(80, conv=conv, vad=True),
         "nemo128": nemo.create_preprocessor(128, conv=conv),
+        "qwen": qwen.create_preprocessor(conv=conv),
         "ten": ten.create_preprocessor(conv=conv),
         "whisper80": whisper.create_preprocessor(80, conv=conv),
         "whisper128": whisper.create_preprocessor(128, conv=conv),

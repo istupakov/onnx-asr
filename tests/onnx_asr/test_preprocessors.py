@@ -32,6 +32,7 @@ def test_scaled_preprocessor() -> None:
         ("nemo80", 5e-4),
         ("nemo80_vad", 5e-4),
         ("nemo128", 5e-4),
+        ("qwen", 5e-4),
         ("ten", 5e-4),
         ("whisper80", 5e-4),
         ("whisper128", 5e-4),
