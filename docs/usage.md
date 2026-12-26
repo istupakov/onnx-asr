@@ -181,6 +181,19 @@ property reports the detected or configured speech language when available.
     `result.language` gives the selected code or `None` for `"auto"` and combinations
     such as `"ru-en"`.
 
+=== "Qwen3-ASR"
+
+    Qwen3-ASR detects the language by default. Set `language` to select one explicitly.
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("istupakov/qwen3-asr-0.6b-onnx").with_timestamps()
+    result = model.recognize("test.wav")
+    print(result.text, result.language)
+    print(model.recognize("english.wav", language="en").text)
+    ```
+
 === "SenseVoice"
 
     SenseVoice detects the language by default (`language="auto"`). Set `language`
@@ -307,7 +320,8 @@ print(result.tokens, result.timestamps, result.end_timestamps, result.logprobs)
     `onnx-community/whisper-base_timestamped`. The `end_timestamps` field is
     always `None`.
 
-For Cohere and Whisper, a token can be an empty string when a UTF-8 character
+Qwen3-ASR returns tokens and log probabilities without token timestamps.
+For Cohere, Qwen3-ASR and Whisper, a token can be an empty string when a UTF-8 character
 spans multiple tokens.
 
 ### Minimum audio duration

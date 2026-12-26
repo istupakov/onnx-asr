@@ -42,9 +42,9 @@ Optionally, simplify and optimize the exported ONNX graphs with [OnnxSlim](https
 
 ## INT8 and mixed FP16
 
-For NeMo Conformer, Canary, Cohere Transcribe 2, GigaAM v4, GigaAM Multilingual v2 and SenseVoice, run either
-command from the repository root. For [Whisper ORT](#openai-whisper-with-onnxruntime-export),
-only FP16 uses this converter. Replace
+For NeMo Conformer, Canary, Cohere Transcribe 2, GigaAM v4, GigaAM Multilingual v2,
+Qwen3-ASR and SenseVoice, run either command from the repository root. For
+[Whisper ORT](#openai-whisper-with-onnxruntime-export), this converter supports FP16 only. Replace
 `model-dir` with the directory containing the FP32 graphs and `config.json`.
 
 ```sh
@@ -125,7 +125,7 @@ Use a separate output directory for each checkpoint.
 
 The wrapper exports both raw and E2E heads in FP32 and saves the vocabularies and `config.json`.
 
-## Cohere Transcribe 2.0 Nano
+## Cohere Transcribe 2
 
 From the repository root, install the export dependencies.
 
@@ -144,6 +144,25 @@ CohereASR("CohereLabs/cohere-transcribe-2.0-nano").export("cohere-transcribe-2.0
 The wrapper saves `encoder-model.onnx` and `decoder-model.onnx` in FP32.
 Keep `config.json`, `vocab.txt` and `alignment.json` in the same directory for all
 variants. The encoder provides both outputs needed for word timestamps.
+
+Use the [precision converter](#int8-and-mixed-fp16) for INT8 on CPU or mixed
+FP16 on CUDA and TensorRT.
+
+## Qwen3-ASR
+
+From the repository root, install the export dependencies.
+
+```sh
+pip install -e ".[cpu,hub]" torch "transformers>=5.27.1" onnx onnxscript
+```
+
+Use the Transformers checkpoint with the `-hf` suffix.
+
+```py
+from wrappers.qwen import QwenASR
+
+QwenASR("Qwen/Qwen3-ASR-0.6B-hf").export("qwen3-asr-0.6b-onnx")
+```
 
 Use the [precision converter](#int8-and-mixed-fp16) for INT8 on CPU or mixed
 FP16 on CUDA and TensorRT.
