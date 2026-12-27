@@ -16,9 +16,11 @@ def _sources(directory: Path, kind: str) -> list[Path]:
         return sorted(
             p for p in directory.glob("*.onnx") if p.stem.startswith(("v4_", "multilingual_v2_")) and "." not in p.stem
         )
-    if kind in ("cohere-transcribe-2", "qwen3-asr"):
+    if kind == "cohere-transcribe-2":
         return [directory / "encoder-model.onnx", directory / "decoder-model.onnx"]
-    if kind == "nemo-conformer-aed":
+    if kind == "qwen3-forced-aligner":
+        return [directory / "alignment-model.onnx"]
+    if kind in ("nemo-conformer-aed", "qwen3-asr"):
         return [
             directory / "encoder-model.onnx",
             directory / "decoder-model.onnx",
@@ -42,10 +44,13 @@ def main() -> None:
     parser.add_argument("precision", choices=("int8", "fp16"))
     args = parser.parse_args()
     directory = args.directory
-    config = directory / "config.json"
-    if not config.is_file():
-        parser.error(f"Missing {config}")
-    kind = json.loads(config.read_text(encoding="utf-8"))["model_type"]
+    configs = (directory / "config.json", directory / "alignment.json")
+    config = next((path for path in configs if path.is_file()), None)
+    if config is None:
+        parser.error(f"Missing config.json or alignment.json in {directory}")
+    kind = json.loads(config.read_text(encoding="utf-8")).get("model_type")
+    if not kind or (config.name == "alignment.json" and kind != "qwen3-forced-aligner"):
+        parser.error(f"Unsupported or missing model_type in {config}")
     if kind == "whisper-ort" and args.precision == "int8":
         parser.error(
             "Export Whisper INT8 from the checkpoint with python -m wrappers.whisper_onnx CHECKPOINT DIRECTORY --int8"

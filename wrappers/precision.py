@@ -19,6 +19,11 @@ _FP32_IO = {
 }
 
 
+def _precision_kind(kind: str) -> str:
+    # Standalone and bundled Qwen aligners use the same conversion rules.
+    return "qwen3-asr" if kind == "qwen3-forced-aligner" else kind
+
+
 def _qwen_decoder_fp32_nodes(graph: onnx.GraphProto) -> list[str]:
     """Follow the exported RMSNorm and rotary paths independently of layer count and node order."""
     producers = {output: node for node in graph.node for output in node.output}
@@ -27,6 +32,11 @@ def _qwen_decoder_fp32_nodes(graph: onnx.GraphProto) -> list[str]:
         if node.op_type == "LogSoftmax":
             protected.add(node.name)
         elif node.op_type in ("Div", "Cos", "Sin"):
+            # The combined aligner also divides integer audio lengths.
+            if node.op_type == "Div":
+                denominator = producers.get(node.input[1])
+                if denominator is None or denominator.op_type != "Sqrt":
+                    continue
             # RMSNorm ends before the learned scale. RoPE ends before rotating Q and K.
             path = ("Sqrt", "Add", "ReduceMean", "Pow") if node.op_type == "Div" else ("Concat", "Mul", "Cast")
             protected.add(node.name)
@@ -43,7 +53,7 @@ def _qwen_decoder_fp32_nodes(graph: onnx.GraphProto) -> list[str]:
 
 def _fp32_nodes(model: onnx.ModelProto, source: Path, kind: str) -> list[str]:
     """Keep numerically sensitive parts of the graph in FP32."""
-    if kind == "qwen3-asr" and source.name == "decoder-model.onnx":
+    if kind == "qwen3-asr" and source.name in ("decoder-model.onnx", "alignment-model.onnx"):
         return _qwen_decoder_fp32_nodes(model.graph)
     blocked = []
     if kind == "nemo-conformer-ctc" or (
@@ -83,6 +93,7 @@ def _fp32_nodes(model: onnx.ModelProto, source: Path, kind: str) -> list[str]:
 
 def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
     """Convert to mixed FP16 while preserving the runtime interface."""
+    kind = _precision_kind(kind)
     if source.stem.endswith(("_decoder", "_joint", "decoder_joint-model")):
         shutil.copyfile(source, target)
         return
@@ -258,13 +269,33 @@ def _share_embedding_weights(
         raise ValueError(msg)
     rows = codes + "_rows"
     tensors[codes].CopyFrom(numpy_helper.from_array(numpy_helper.to_array(tensors[codes]).T, rows))
+    graph.node.append(helper.make_node("Transpose", [rows], [codes], perm=[1, 0]))
+    _gather_int8_embeddings(graph, lookup, rows, scale)
+
+
+def _quantize_aligner_embeddings(graph: onnx.GraphProto) -> None:
+    """Quantize the untied token table symmetrically with one FP32 scale per row."""
+    (lookup,) = [n for n in graph.node if n.op_type == "Gather" and n.input[1] == "input_ids"]
+    table = next(w for w in graph.initializer if w.name == lookup.input[0])
+    weights = numpy_helper.to_array(table)
+    scales = np.maximum(weights.max(axis=1), -weights.min(axis=1)) / 127
+    scales[scales == 0] = 1
+    codes = weights / scales[:, None]
+    np.rint(codes, out=codes)
+    rows, scale = table.name + "_int8", table.name + "_scale"
+    table.CopyFrom(numpy_helper.from_array(codes.astype(np.int8), rows))
+    graph.initializer.append(numpy_helper.from_array(scales, scale))
+    _gather_int8_embeddings(graph, lookup, rows, scale)
+
+
+def _gather_int8_embeddings(graph: onnx.GraphProto, lookup: onnx.NodeProto, rows: str, scale: str) -> None:
+    """Dequantize only the rows selected by the input IDs."""
     ids, embedding = lookup.input[1], lookup.output[0]
     lookup.input[0] = rows
     lookup.output[0] = embedding + "_int8"
     graph.initializer.append(helper.make_tensor("embedding_axes", onnx.TensorProto.INT64, [1], [-1]))
     graph.node.extend(
         [
-            helper.make_node("Transpose", [rows], [codes], perm=[1, 0]),
             helper.make_node("Gather", [scale, ids], ["embedding_scales"]),
             helper.make_node("Unsqueeze", ["embedding_scales", "embedding_axes"], ["embedding_factor"]),
             helper.make_node("Cast", [lookup.output[0]], ["embedding_values"], to=onnx.TensorProto.FLOAT),
@@ -281,16 +312,27 @@ def _finish_qwen_int8(source: Path, quantized: Path, target: Path) -> None:
     producers = {output: node for node in graph.node for output in node.output}
     weights = {w.name for w in original.initializer}
     projections = [n for n in original.node if n.op_type == "MatMul" and n.input[1] in weights]
-    if source.stem == "decoder-model":
-        projections = [
-            node
-            for node in projections
-            if any(p.key == "namespace" and ".mlp.down_proj:" in p.value for p in node.metadata_props)
-        ]
-        if not projections or len(projections) != sum(i.name.startswith("past_key.") for i in original.input):
+    if source.stem in ("decoder-model", "alignment-model"):
+        namespaces = {n.name: p.value for n in projections for p in n.metadata_props if p.key == "namespace"}
+        down = [n for n in projections if ".mlp.down_proj:" in namespaces.get(n.name, "")]
+        if source.stem == "alignment-model":
+            # The aligner has no cache inputs and its classifier is independent of the embedding table.
+            encoder = [n for n in projections if "/encoder:" in namespaces.get(n.name, "")]
+            if not encoder or not any("/score:" in ns for ns in namespaces.values()):
+                msg = "Could not identify Qwen3-ForcedAligner encoder and classifier"
+                raise ValueError(msg)
+            layers = sum(".mlp.gate_proj:" in ns for ns in namespaces.values())
+            projections = encoder + down
+        else:
+            layers = sum(i.name.startswith("past_key.") for i in original.input)
+            projections = down
+        if not down or len(down) != layers:
             msg = "Expected one down_proj per Qwen3-ASR decoder layer"
             raise ValueError(msg)
-        _share_embedding_weights(original, graph, producers)
+        if source.stem == "decoder-model":
+            _share_embedding_weights(original, graph, producers)
+        else:
+            _quantize_aligner_embeddings(graph)
     _restore_projections(model, projections, producers)
     onnx.save(model, target)
 
@@ -315,7 +357,7 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
     whisper = kind == "whisper-ort"
     gigaam = kind.startswith("gigaam")
     is_joint = gigaam and source.stem.endswith("_joint")
-    qwen = kind == "qwen3-asr"
+    qwen = _precision_kind(kind) == "qwen3-asr"
     ops = ["MatMul"]
     exclude = []
     weight_only: list[onnx.NodeProto] = []
@@ -344,7 +386,7 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
         quantize_dynamic(
             prepared,
             quantized,
-            use_external_data_format=qwen and source.stem == "decoder-model",
+            use_external_data_format=qwen and source.stem in ("decoder-model", "alignment-model"),
             op_types_to_quantize=ops,
             nodes_to_exclude=exclude,
             weight_type=QuantType.QUInt8 if is_joint else QuantType.QInt8,

@@ -1,6 +1,8 @@
 """Qwen3-ASR transcription with a cached autoregressive decoder."""
 
+import json
 from collections.abc import Callable, Iterator
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -8,9 +10,10 @@ import numpy.typing as npt
 from onnxruntime import OrtValue
 
 from onnx_asr.asr import AsrConfig, BaseAsr, TimestampedResult
+from onnx_asr.models.qwen_alignment import QwenAlignment, QwenAlignmentConfig
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import LanguageNotSupportedError, decode_byte_vocab, decode_utf8, read_vocab
+from onnx_asr.utils import AudioTooLongError, LanguageNotSupportedError, decode_byte_vocab, decode_utf8, read_vocab
 
 
 class _QwenConfig(AsrConfig):
@@ -46,6 +49,11 @@ class Qwen3Asr(BaseAsr):
         """Load the base BPE vocabulary and the encoder and decoder sessions."""
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._vocab = decode_byte_vocab(read_vocab(model_files["vocab"]))
+        self._alignment_path = model_files.get("alignment")
+        if self._alignment_path is not None:
+            self._alignment_config: QwenAlignmentConfig = json.loads(
+                model_files["alignment_config"].read_text(encoding="utf-8")
+            )
         self._languages = {tuple(ids): code for code, ids in self.config["language_prompts"].items()}
 
         self._kv_heads = self.config["decoder_kv_heads"]
@@ -66,6 +74,15 @@ class Qwen3Asr(BaseAsr):
         past = next(x for x in self._decoder.get_inputs() if x.name == "past_key.0")
         self._cache_dtype = np.float16 if past.type == "tensor(float16)" else np.float32
 
+    @cached_property
+    def _alignment(self) -> QwenAlignment | None:
+        if self._alignment_path is None:
+            return None
+        session = create_onnx_session(
+            self._alignment_path, self.runtime_config, transform_shapes=self._alignment_shapes
+        )
+        return QwenAlignment(session, self._alignment_config, self._vocab)
+
     @staticmethod
     def _audio_chunks(waveform_len_ms: int) -> int:
         # The preprocessor pads whole 10 ms frames to at least one 100-frame CNN window.
@@ -74,6 +91,19 @@ class Qwen3Asr(BaseAsr):
     def _encoder_shapes(self, batch: int, waveform_len_ms: int) -> str:
         frames = self._audio_chunks(waveform_len_ms) * 100
         return f"features:{batch}x{self.config['features_size']}x{frames},features_lens:{batch}"
+
+    def _alignment_shapes(self, batch: int, waveform_len_ms: int, point: str) -> str:
+        # Two audio markers precede the text. Each word adds at least one BPE token and two timestamps.
+        chunks = self._audio_chunks(waveform_len_ms)
+        if point == "min":
+            tokens = 5
+        elif point == "opt":
+            tokens = 2 + 8 * chunks  # Median prompt length per second on FLEURS EN/RU.
+        else:
+            tokens = 2 + max(26 * chunks, self._min_decode_steps)
+        # Audio and text can reach their batch maxima in different recordings.
+        max_sequence = self._alignment_config["max_sequence_length"]
+        return f"{self._encoder_shapes(batch, waveform_len_ms)},input_ids:{batch}x{min(tokens, max_sequence)}"
 
     def _decoder_shapes(self, batch: int, waveform_len_ms: int, point: str) -> str:
         # Each 100-frame window produces 13 embeddings after three stride-two convolutions.
@@ -233,8 +263,16 @@ class Qwen3Asr(BaseAsr):
             raise LanguageNotSupportedError(language, sorted(languages))
 
         self._check_audio_duration(waveforms_len)
-        embeds, lengths = self._encode(*self._preprocessor(waveforms, waveforms_len))
+        align = bool(kwargs.get("need_timestamps")) and self._alignment_path is not None
+        if align:
+            limit = self._alignment_config["max_audio_samples"]
+            if (length := int(waveforms_len.max(initial=0))) > limit:
+                raise AudioTooLongError(length, limit, self._get_sample_rate())
+
+        features, features_lens = self._preprocessor(waveforms, waveforms_len)
+        embeds, lengths = self._encode(features, features_lens)
         marker = self.config["asr_text_token_id"]
+        results = []
 
         for ids, scores in self._decoding(embeds, lengths, language, need_logprobs=bool(kwargs.get("need_logprobs"))):
             detected = language
@@ -247,9 +285,18 @@ class Qwen3Asr(BaseAsr):
 
             keep = [i for i in range(start, len(ids)) if ids[i] in self._vocab]
             tokens = decode_utf8([self._vocab[ids[i]] for i in keep])
-            yield TimestampedResult(
-                "".join(tokens).strip(),
-                tokens=tokens,
-                logprobs=[scores[i] for i in keep] if scores is not None else None,
-                metadata={"language": detected} if detected is not None else None,
+            results.append(
+                TimestampedResult(
+                    "".join(tokens).strip(),
+                    tokens=tokens,
+                    logprobs=[scores[i] for i in keep] if scores is not None else None,
+                    metadata={"language": detected} if detected is not None else None,
+                )
             )
+
+        if align and self._alignment is not None:
+            times = self._alignment.align(features, features_lens, [result.tokens or [] for result in results])
+            for result, (starts, ends) in zip(results, times, strict=True):
+                result.timestamps = starts
+                result.end_timestamps = ends
+        yield from results

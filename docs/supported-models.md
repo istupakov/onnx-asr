@@ -46,7 +46,7 @@ The models and ONNX exports listed below are licensed under [CC BY 4.0](https://
 | [`nemo-parakeet-rnnt-0.6b`](https://huggingface.co/istupakov/parakeet-rnnt-0.6b-onnx) | [Parakeet RNNT 0.6B](https://huggingface.co/nvidia/parakeet-rnnt-0.6b) | English | **FP32** (default), `int8` |
 | [`nemo-parakeet-tdt-0.6b-v2`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) | [Parakeet TDT 0.6B V2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) | English | **FP32** (default), `int8` |
 | [`nemo-parakeet-tdt-0.6b-v3`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | [25 European languages](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#description) | **FP32** (default), `int8` |
-| [`nemo-canary-1b-v2`](https://huggingface.co/istupakov/canary-1b-v2-onnx) | [Canary 1B V2](https://huggingface.co/nvidia/canary-1b-v2) | [25 European languages](https://huggingface.co/nvidia/canary-1b-v2) | **FP32** (default), `int8` |
+| [`nemo-canary-1b-v2`](https://huggingface.co/istupakov/canary-1b-v2-onnx) <br> [`nemo-canary-1b-v2-timestamps`](https://huggingface.co/istupakov/canary-1b-v2-onnx) | [Canary 1B V2](https://huggingface.co/nvidia/canary-1b-v2) | [25 European languages](https://huggingface.co/nvidia/canary-1b-v2) | **FP32** (default), `int8` |
 | [`istupakov/canary-180m-flash-onnx`](https://huggingface.co/istupakov/canary-180m-flash-onnx) | [Canary 180M Flash](https://huggingface.co/nvidia/canary-180m-flash) | English, French, German, Spanish | **FP32** (default), `int8` |
 | [`istupakov/canary-1b-flash-onnx`](https://huggingface.co/istupakov/canary-1b-flash-onnx) | [Canary 1B Flash](https://huggingface.co/nvidia/canary-1b-flash) | English, French, German, Spanish | **FP32** (default), `int8` |
 
@@ -103,7 +103,8 @@ and [word-level timestamps](usage.md#timestamps-and-log-probabilities).
 
 ### Qwen3-ASR
 
-Qwen3-ASR detects the language automatically or accepts a [language code](usage.md#language-selection).
+Qwen3-ASR supports automatic language detection, [language selection](usage.md#language-selection)
+and optional [word-level timestamps](usage.md#timestamps-and-log-probabilities).
 
 | Model ID | Original model | Languages | ONNX exports | License |
 |---|---|---|---|---|
@@ -144,6 +145,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `nemo-conformer-aed` for NeMo Canary with Transformer decoder
 * `cohere-transcribe-2` for Cohere Transcribe 2 with Transformer decoder
 * `qwen3-asr` for Qwen3-ASR with Transformer decoder
+* `qwen3-asr-timestamps` for Qwen3-ASR with Qwen3-ForcedAligner
 * `sensevoice` for SenseVoice with CTC decoder
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))

@@ -303,15 +303,38 @@ print(result.tokens, result.timestamps, result.end_timestamps, result.logprobs)
 
 === "Canary"
 
+    For Canary v2 token timestamps, use `nemo-canary-1b-v2-timestamps` to load
+    the alignment model alongside the ASR model.
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("nemo-canary-1b-v2-timestamps")
+    result = model.with_timestamps().recognize("test.wav")
+    print(result.tokens, result.timestamps, result.end_timestamps)
+    ```
+
     Canary Flash returns word intervals. Tokens in the same word share the
-    same start and end times. Canary v2 requires an alignment model for token
-    timestamps. Translations have no timestamps.
+    same start and end times. Translations have no timestamps.
 
 === "Cohere Transcribe 2"
 
     Cohere returns word intervals. Tokens in the same word share the same
     start and end times. Chinese and Japanese use token intervals instead.
     If alignment fails, both `timestamps` and `end_timestamps` are `None`.
+
+=== "Qwen3-ASR"
+
+    Use `qwen3-asr-timestamps` to load Qwen3-ForcedAligner for word timestamps.
+    Tokens in the same word share its start and end times.
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("qwen3-asr-timestamps", repo_id="istupakov/qwen3-asr-0.6b-onnx")
+    result = model.with_timestamps().recognize("test.wav")
+    print(result.tokens, result.timestamps, result.end_timestamps)
+    ```
 
 === "Whisper"
 
@@ -320,7 +343,6 @@ print(result.tokens, result.timestamps, result.end_timestamps, result.logprobs)
     `onnx-community/whisper-base_timestamped`. The `end_timestamps` field is
     always `None`.
 
-Qwen3-ASR returns tokens and log probabilities without token timestamps.
 For Cohere, Qwen3-ASR and Whisper, a token can be an empty string when a UTF-8 character
 spans multiple tokens.
 
@@ -337,6 +359,8 @@ returns the maximum duration of a single ASR segment in seconds or `None` if unk
 With [VAD](#vad-voice-activity-detection), this limit applies to each segment.
 Exceeding a known limit raises [`AudioTooLongError`][onnx_asr.utils.AudioTooLongError].
 For Whisper, the limit is 30 seconds.
+
+Qwen3-ASR supports up to 1200 seconds per segment, or 400 seconds with word timestamps.
 
 For Cohere Transcribe 2, we recommend segments of up to 35 seconds.
 The model can skip speech in longer segments even when recognition succeeds.

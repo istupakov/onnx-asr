@@ -63,6 +63,7 @@ AsrTypeNames = Literal[
     "nemo-conformer-tdt",
     "nemo-conformer-aed",
     "qwen3-asr",
+    "qwen3-asr-timestamps",
     "sensevoice",
     "t-one-ctc",
     "vosk",
@@ -247,6 +248,8 @@ _ORUKEET = ModelSpec(
     quantization="int8",
 )
 
+_QWEN_FILES = {"encoder": "encoder-model", "decoder": "decoder-model"}
+
 _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     **_gigaam_specs(),
     **_nemo_specs(),
@@ -265,10 +268,14 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
             alignment="alignment.json",
         ),
     ),
-    "qwen3-asr": ModelSpec(
+    "qwen3-asr": ModelSpec(Qwen3Asr, _file_patterns(_QWEN_FILES, vocab="vocab.txt", config="config.json")),
+    "qwen3-asr-timestamps": ModelSpec(
         Qwen3Asr,
         _file_patterns(
-            {"encoder": "encoder-model", "decoder": "decoder-model"}, vocab="vocab.txt", config="config.json"
+            {**_QWEN_FILES, "alignment": "alignment-model"},
+            vocab="vocab.txt",
+            config="config.json",
+            alignment_config="alignment.json",
         ),
     ),
     "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
