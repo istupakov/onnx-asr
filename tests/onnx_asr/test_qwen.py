@@ -8,6 +8,7 @@ import pytest
 from onnxruntime import OrtValue
 
 from onnx_asr.models.qwen import Qwen3Asr
+from onnx_asr.onnx import create_onnx_session
 from onnx_asr.utils import AudioTooLongError, LanguageNotSupportedError
 
 
@@ -22,7 +23,7 @@ def sessions() -> tuple[Mock, Mock]:
 
 
 @pytest.fixture
-def model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sessions: tuple[Mock, Mock]) -> Qwen3Asr:
+def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sessions: tuple[Mock, Mock]) -> dict[str, Path]:
     monkeypatch.setattr("onnx_asr.models.qwen.create_onnx_session", Mock(side_effect=sessions))
     monkeypatch.setattr("onnx_asr.models.qwen.get_onnx_device", Mock(return_value=("cpu", 0)))
     config = {
@@ -46,7 +47,29 @@ def model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sessions: tuple[Mock,
     # The last two tokens encode the separate UTF-8 bytes of é.
     vocab = ["language", "ĠEnglish", "ĠCanton", "ese", "Hi", "!", "Ã", "©"]
     files["vocab"].write_text("".join(f"{token} {i}\n" for i, token in enumerate(vocab)), encoding="utf-8")
+    return files
+
+
+@pytest.fixture
+def model(files: dict[str, Path]) -> Qwen3Asr:
     return Qwen3Asr(files, Mock(return_value=Mock(side_effect=lambda audio, lengths: (audio, lengths))), {})
+
+
+@pytest.fixture
+def aligned_model(tmp_path: Path, files: dict[str, Path]) -> Qwen3Asr:
+    config = tmp_path / "alignment.json"
+    settings = {
+        "audio_start_token_id": 14,
+        "audio_end_token_id": 15,
+        "timestamp_token_id": 16,
+        "pad_token_id": 11,
+        "timestamp_segment_time": 80,
+        "max_sequence_length": 8192,
+        "max_audio_samples": 6_400_000,
+    }
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    files.update(alignment=tmp_path / "alignment-model.onnx", alignment_config=config)
+    return Qwen3Asr(files, Mock(return_value=Mock()), {})
 
 
 @pytest.mark.parametrize(("ms", "frames"), [(10, 100), (1009, 100), (1010, 200), (30_000, 3000)])
@@ -68,6 +91,40 @@ def test_decoder_shapes(model: Qwen3Asr, point: str, ms: int, tokens: int, audio
         f"input_ids:4x{tokens},audio_embeds:4x{audio}x16,audio_indices:4x{tokens},"
         f"attention_mask:4x{history + 1},position_ids:4x{tokens},"
         f"past_key.0:4x2x{history}x4,past_value.0:4x2x{history}x4"
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider", "prefix"), [("TensorrtExecutionProvider", "trt"), ("NvTensorRTRTXExecutionProvider", "nv")]
+)
+@pytest.mark.parametrize("custom", [False, True])
+def test_alignment_profile(
+    aligned_model: Qwen3Asr, monkeypatch: pytest.MonkeyPatch, provider: str, prefix: str, custom: bool
+) -> None:
+    aligned_model.runtime_config = {"providers": [provider]}
+    if custom:
+        aligned_model.runtime_config["tensorrt_profile"] = {
+            "opt": {"batch": 2, "waveform_len_ms": 1010},
+            "max": {"batch": 8, "waveform_len_ms": 400_000},
+        }
+    session = Mock()
+    monkeypatch.setattr("onnx_asr.models.qwen.create_onnx_session", create_onnx_session)
+    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", session)
+    alignment = aligned_model._alignment
+    assert alignment is not None
+    assert aligned_model._alignment is alignment
+    session.assert_called_once()
+    options = session.call_args.kwargs["provider_options"][0]
+    assert options[f"{prefix}_profile_min_shapes"] == "features:1x128x100,features_lens:1,input_ids:1x5"
+    assert options[f"{prefix}_profile_opt_shapes"] == (
+        "features:2x128x200,features_lens:2,input_ids:2x18"
+        if custom
+        else "features:1x128x2000,features_lens:1,input_ids:1x162"
+    )
+    assert options[f"{prefix}_profile_max_shapes"] == (
+        "features:8x128x40000,features_lens:8,input_ids:8x8192"
+        if custom
+        else "features:4x128x3000,features_lens:4,input_ids:4x782"
     )
 
 
@@ -93,6 +150,33 @@ def test_audio_duration_limit(model: Qwen3Asr, monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(AudioTooLongError, match="with_vad"):
         next(model.recognize_batch(audio, np.array([limit + 1], dtype=np.int64)))
     preprocess.assert_not_called()
+
+
+def test_alignment_duration_limit(aligned_model: Qwen3Asr, monkeypatch: pytest.MonkeyPatch) -> None:
+    limit = 400 * 16_000
+    audio = np.broadcast_to(np.float32(0), (2, limit + 1))
+    lengths = np.array([1600, limit + 1], dtype=np.int64)
+    preprocess = Mock(side_effect=lambda audio, lengths: (audio, lengths // 160))
+    monkeypatch.setattr(aligned_model, "_preprocessor", preprocess)
+    monkeypatch.setattr(aligned_model, "_encode", Mock(return_value=(Mock(), lengths)))
+    monkeypatch.setattr(aligned_model, "_decoding", Mock(return_value=[([4], None), ([4], None)]))
+    session = Mock()
+    session.run.return_value = (np.array([[0, 1, 2], [0, 3, 4]], dtype=np.int64),)
+    create = Mock(return_value=session)
+    monkeypatch.setattr("onnx_asr.models.qwen.create_onnx_session", create)
+
+    with pytest.raises(AudioTooLongError, match=r"400\.0 s"):
+        next(aligned_model.recognize_batch(audio, lengths, need_timestamps=True))
+    preprocess.assert_not_called()
+    results = list(aligned_model.recognize_batch(audio, lengths))
+    assert all(result.timestamps is None for result in results)
+    create.assert_not_called()
+
+    lengths[1] = limit
+    first, second = aligned_model.recognize_batch(audio, lengths, need_timestamps=True)
+    create.assert_called_once()
+    assert first.timestamps == [0.08]
+    assert second.end_timestamps == [0.32]
 
 
 def test_unsupported_language(model: Qwen3Asr) -> None:

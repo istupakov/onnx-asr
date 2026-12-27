@@ -1,15 +1,18 @@
-"""PyTorch wrappers and ONNX export for Qwen3-ASR."""
+"""PyTorch wrappers and ONNX export for Qwen3-ASR and Qwen3-ForcedAligner."""
 # mypy: allow-subclassing-any
 
 from pathlib import Path
+from typing import TypeAlias
 
 import onnx
 import torch
 from torch import nn
 from torch.nn.functional import gelu
-from transformers import Qwen3ASRForConditionalGeneration
+from transformers import Qwen3ASRForConditionalGeneration, Qwen3ASRForTokenClassification
 from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer, Qwen3RMSNorm
 from transformers.models.qwen3_asr.modeling_qwen3_asr import Qwen3ASRAudioEncoderLayer
+
+_QwenSource: TypeAlias = Qwen3ASRForConditionalGeneration | Qwen3ASRForTokenClassification
 
 
 class _QwenEncoderLayer(nn.Module):
@@ -55,7 +58,7 @@ def _divide_lengths(lengths: torch.Tensor, divisor: int) -> torch.Tensor:
 class QwenEncoder(nn.Module):
     """Project dense log-Mel batches into independent windows of audio tokens."""
 
-    def __init__(self, source: Qwen3ASRForConditionalGeneration):
+    def __init__(self, source: _QwenSource):
         """Reuse the source layers and pack each set of QKV weights once."""
         super().__init__()
         tower = source.model.audio_tower
@@ -99,6 +102,13 @@ class QwenEncoder(nn.Module):
         return self.projector(self.norm(x)), audio_lens
 
 
+def _example_features(encoder: QwenEncoder) -> tuple[torch.Tensor, torch.Tensor]:
+    window_frames = encoder.window // encoder.tokens * encoder.frames
+    mel = torch.zeros(2, encoder.mel_bins, window_frames + encoder.frames)
+    lengths = torch.tensor([window_frames + 1, window_frames // 2])
+    return mel, lengths
+
+
 def export_qwen_encoder(model: Qwen3ASRForConditionalGeneration, path: Path) -> Path:
     """Export a dynamic FP32 encoder with the projector included."""
     encoder = QwenEncoder(model).eval()
@@ -107,14 +117,11 @@ def export_qwen_encoder(model: Qwen3ASRForConditionalGeneration, path: Path) -> 
         raise ValueError(message)
     batch = torch.export.Dim("batch", min=1)
     chunks = torch.export.Dim("chunks", min=1)
-    window_frames = encoder.window // encoder.tokens * encoder.frames
-    mel = torch.zeros(2, encoder.mel_bins, window_frames + encoder.frames)
-    lengths = torch.tensor([window_frames + 1, window_frames // 2])
     path.mkdir(parents=True, exist_ok=True)
     target = path / "encoder-model.onnx"
     program = torch.onnx.export(
         encoder,
-        (mel, lengths),
+        _example_features(encoder),
         input_names=["features", "features_lens"],
         output_names=["audio_embeds", "audio_lens"],
         dynamic_shapes=({0: batch, 2: chunks * encoder.frames}, {0: batch}),
@@ -166,7 +173,9 @@ class _QwenDecoderLayer(nn.Module):
         self.ffn_norm = _QwenRMSNorm(layer.post_attention_layernorm)
         self.mlp = layer.mlp
 
-    def forward(self, x: torch.Tensor, mask: torch.Tensor, rotary: _Rotary, past: _KV) -> tuple[torch.Tensor, _KV]:
+    def forward(
+        self, x: torch.Tensor, mask: torch.Tensor, rotary: _Rotary, past: _KV | None = None
+    ) -> tuple[torch.Tensor, _KV]:
         shape = (*x.shape[:2], -1, self.head_dim)
         q, k, v = self.qkv(self.norm(x)).split(self.widths, dim=-1)
         q = self.q_norm(q.view(shape)).transpose(1, 2)
@@ -175,8 +184,9 @@ class _QwenDecoderLayer(nn.Module):
         cos, sin, order = rotary
         q = q * cos + q.index_select(-1, order) * sin
         k = k * cos + k.index_select(-1, order) * sin
-        k = torch.cat((past[0], k), dim=2)
-        v = torch.cat((past[1], v), dim=2)
+        if past is not None:
+            k = torch.cat((past[0], k), dim=2)
+            v = torch.cat((past[1], v), dim=2)
         if torch.onnx.is_in_onnx_export():
             # Broadcast KV heads across their query groups without repeating the cache.
             grouped = q.unflatten(1, (-1, self.groups))
@@ -189,11 +199,8 @@ class _QwenDecoderLayer(nn.Module):
         return x + self.mlp(self.ffn_norm(x)), (k, v)
 
 
-class QwenDecoder(nn.Module):
-    """Run left-padded prefill or cached decoding and score the next token."""
-
-    def __init__(self, source: Qwen3ASRForConditionalGeneration):
-        """Share the language model weights, including the tied output projection."""
+class _QwenTextModel(nn.Module):
+    def __init__(self, source: _QwenSource):
         super().__init__()
         lm = source.model.language_model
         self.embed_tokens = lm.embed_tokens
@@ -203,6 +210,37 @@ class QwenDecoder(nn.Module):
         self.register_buffer("rotate_half", order)
         self.layers = nn.ModuleList(_QwenDecoderLayer(layer) for layer in lm.layers)
         self.norm = _QwenRMSNorm(lm.norm)
+
+    def _forward(
+        self,
+        x: torch.Tensor,
+        attention_mask: torch.Tensor,
+        position_ids: torch.Tensor,
+        past_key_values: tuple[_KV, ...] | None = None,
+    ) -> tuple[torch.Tensor, tuple[_KV, ...]]:
+        # Causality follows physical slots. RoPE positions exclude padding.
+        slots = torch.arange(attention_mask.shape[1], device=x.device)
+        causal = slots[None, :] <= slots[-x.shape[1] :, None]
+        mask = attention_mask[:, None, None, :] & causal
+        # Move the sign into the shared sine so each half rotation is one Gather.
+        cos, sin = self.rotary(x, position_ids)
+        half = sin[..., : sin.shape[-1] // 2]
+        rotary = (cos.unsqueeze(1), torch.cat((-half, half), dim=-1).unsqueeze(1), self.rotate_half)
+        present = []
+        cache = past_key_values if past_key_values is not None else (None,) * len(self.layers)
+        for layer, past in zip(self.layers, cache, strict=True):
+            x, kv = layer(x, mask, rotary, past)
+            if past_key_values is not None:
+                present.append(kv)
+        return x, tuple(present)
+
+
+class QwenDecoder(_QwenTextModel):
+    """Run left-padded prefill or cached decoding and score the next token."""
+
+    def __init__(self, source: Qwen3ASRForConditionalGeneration):
+        """Share the language model weights, including the tied output projection."""
+        super().__init__(source)
         self.lm_head = source.lm_head
 
     def forward(
@@ -220,19 +258,7 @@ class QwenDecoder(nn.Module):
         audio = audio_embeds.gather(1, indices)
         x = torch.where(audio_indices.unsqueeze(-1) >= 0, audio, text)
 
-        # Causality follows physical cache slots. RoPE positions exclude left padding.
-        slots = torch.arange(attention_mask.shape[1], device=x.device)
-        causal = slots[None, :] <= slots[-x.shape[1] :, None]
-        mask = attention_mask[:, None, None, :] & causal
-        # Move the sign into the shared sine so each half rotation is one Gather.
-        cos, sin = self.rotary(x, position_ids)
-        half = sin[..., : sin.shape[-1] // 2]
-        rotary = (cos.unsqueeze(1), torch.cat((-half, half), dim=-1).unsqueeze(1), self.rotate_half)
-        present = []
-        for layer, past in zip(self.layers, past_key_values, strict=True):
-            x, kv = layer(x, mask, rotary, past)
-            present.append(kv)
-
+        x, present = self._forward(x, attention_mask, position_ids, past_key_values)
         hidden = self.norm(x[:, -1])
         if torch.onnx.is_in_onnx_export():
             # Keep a single initializer for embedding lookup and projection.
@@ -248,7 +274,7 @@ class QwenDecoder(nn.Module):
             logits = self.lm_head(hidden)
         logprobs = torch.log_softmax(logits, dim=-1, dtype=torch.float32)
         values, ids = torch.topk(logprobs, k=1, dim=-1)
-        return logprobs, ids, values, tuple(present)
+        return logprobs, ids, values, present
 
 
 def export_qwen_decoder(model: Qwen3ASRForConditionalGeneration, path: Path) -> Path:
@@ -284,6 +310,63 @@ def export_qwen_decoder(model: Qwen3ASRForConditionalGeneration, path: Path) -> 
             tokens,
             ((kv, kv),) * layers,
         ),
+        opset_version=20,
+        dynamo=True,
+        verbose=False,
+    )
+    assert program is not None
+    program.save(target, external_data=True)
+    onnx.checker.check_model(str(target), full_check=True)
+    return target
+
+
+class QwenAligner(_QwenTextModel):
+    """Predict time classes for a right-padded transcript in one causal pass."""
+
+    def __init__(self, source: Qwen3ASRForTokenClassification):
+        """Reuse the aligner's audio tower, text layers and classification head."""
+        super().__init__(source)
+        self.encoder = QwenEncoder(source)
+        self.score = source.score
+        self.pad_token_id = source.config.pad_token_id
+
+    def forward(self, features: torch.Tensor, features_lens: torch.Tensor, input_ids: torch.Tensor) -> torch.Tensor:
+        """Insert audio between the first two IDs (audio start/end) and score input_ids[:, 2:]."""
+        audio, audio_lens = self.encoder(features, features_lens)
+        text = self.embed_tokens(input_ids)
+        x = torch.cat((text[:, :1], audio, text[:, 1:]), dim=1)
+
+        # Mask the gap before audio_end so shorter recordings keep contiguous RoPE positions.
+        audio_mask = torch.arange(audio.shape[1], device=x.device) < audio_lens[:, None]
+        text_mask = input_ids != self.pad_token_id
+        mask = torch.cat((text_mask[:, :1], audio_mask, text_mask[:, 1:]), dim=1)
+        positions = (mask.long().cumsum(dim=1) - 1).clamp_min(0)
+        x, _ = self._forward(x, mask, positions)
+
+        hidden = self.norm(x[:, audio.shape[1] + 2 :])
+        logits: torch.Tensor = self.score(hidden)
+        return logits.argmax(dim=-1)
+
+
+def export_qwen_aligner(model: Qwen3ASRForTokenClassification, path: Path) -> Path:
+    """Export the combined FP32 forced aligner with external weights."""
+    if any(p.dtype != torch.float32 or p.device.type != "cpu" for p in model.parameters()):
+        message = "Load Qwen3-ForcedAligner on CPU with dtype=torch.float32 before export"
+        raise ValueError(message)
+    aligner = QwenAligner(model).eval()
+    batch = torch.export.Dim("batch", min=1)
+    chunks = torch.export.Dim("chunks", min=1)
+    seq = torch.export.Dim("seq", min=4)
+    ids = torch.zeros(2, 5, dtype=torch.long)
+    ids[:, -2:] = model.config.timestamp_token_id
+    path.mkdir(parents=True, exist_ok=True)
+    target = path / "alignment-model.onnx"
+    program = torch.onnx.export(
+        aligner,
+        (*_example_features(aligner.encoder), ids),
+        input_names=["features", "features_lens", "input_ids"],
+        output_names=["timestamp_ids"],
+        dynamic_shapes=({0: batch, 2: chunks * aligner.encoder.frames}, {0: batch}, {0: batch, 1: seq}),
         opset_version=20,
         dynamo=True,
         verbose=False,

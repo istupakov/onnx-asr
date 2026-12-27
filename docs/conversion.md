@@ -164,6 +164,14 @@ from wrappers.qwen import QwenASR
 QwenASR("Qwen/Qwen3-ASR-0.6B-hf").export("qwen3-asr-0.6b-onnx")
 ```
 
+For word timestamps, export Qwen3-ForcedAligner into the same directory.
+
+```py
+from wrappers.qwen import QwenForcedAligner
+
+QwenForcedAligner().export("qwen3-asr-0.6b-onnx")
+```
+
 Use the [precision converter](#int8-and-mixed-fp16) for INT8 on CPU or mixed
 FP16 on CUDA and TensorRT.
 

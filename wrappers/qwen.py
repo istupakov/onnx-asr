@@ -1,14 +1,26 @@
-"""Export Qwen3-ASR graphs and pretokenized transcription prompts."""
+"""Export Qwen3-ASR and Qwen3-ForcedAligner graphs and runtime configurations."""
 
 import json
 from pathlib import Path
 
 import torch
 from huggingface_hub import snapshot_download
-from transformers import AutoProcessor, Qwen3ASRForConditionalGeneration
+from transformers import AutoProcessor, Qwen3ASRForConditionalGeneration, Qwen3ASRForTokenClassification
 from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
 
-from wrappers.qwen_onnx import export_qwen_decoder, export_qwen_encoder
+from wrappers.qwen_onnx import export_qwen_aligner, export_qwen_decoder, export_qwen_encoder
+
+
+def _resolve_model_path(model_name: str | Path) -> Path:
+    root = Path(model_name)
+    if root.is_dir():
+        return root
+    return Path(
+        snapshot_download(
+            str(model_name),
+            allow_patterns=["*.json", "*.jinja", "model.safetensors", "model-*.safetensors"],
+        )
+    )
 
 
 class QwenASR:
@@ -16,14 +28,7 @@ class QwenASR:
 
     def __init__(self, model_name: str | Path):
         """Load the processor and FP32 model from the same snapshot."""
-        root = Path(model_name)
-        if not root.is_dir():
-            root = Path(
-                snapshot_download(
-                    str(model_name),
-                    allow_patterns=["*.json", "*.jinja", "model.safetensors", "model-*.safetensors"],
-                )
-            )
+        root = _resolve_model_path(model_name)
         self.processor = AutoProcessor.from_pretrained(root)  # type: ignore[no-untyped-call, unused-ignore]
         self.model = Qwen3ASRForConditionalGeneration.from_pretrained(
             root, dtype=torch.float32, attn_implementation="sdpa", use_kernels=False
@@ -84,3 +89,36 @@ class QwenASR:
             for token, index in sorted(vocab.items(), key=lambda item: item[1]):
                 f.write(f"{token} {index}\n")
         (path / "config.json").write_text(json.dumps(config, indent=4), encoding="utf-8")
+
+
+class QwenForcedAligner:
+    """Export a standalone Qwen3 forced aligner for either ASR model size."""
+
+    def __init__(self, model_name: str | Path = "Qwen/Qwen3-ForcedAligner-0.6B-hf"):
+        """Load the processor and FP32 token classifier from the same snapshot."""
+        root = _resolve_model_path(model_name)
+        self.processor = AutoProcessor.from_pretrained(root)  # type: ignore[no-untyped-call, unused-ignore]
+        self.model = Qwen3ASRForTokenClassification.from_pretrained(
+            root, dtype=torch.float32, attn_implementation="sdpa", use_kernels=False
+        )
+
+    def _config(self) -> dict[str, object]:
+        config = self.model.config
+        return {
+            "model_type": "qwen3-forced-aligner",
+            "audio_start_token_id": self.processor.audio_bos_token_id,
+            "audio_end_token_id": self.processor.audio_eos_token_id,
+            "timestamp_token_id": config.timestamp_token_id,
+            "timestamp_segment_time": self.processor.timestamp_segment_time,
+            "max_audio_samples": int(config.num_labels * self.processor.timestamp_segment_time * 16),
+            "pad_token_id": config.pad_token_id,
+            "max_sequence_length": self.model.model.language_model.config.max_position_embeddings,
+        }
+
+    def export(self, path: str | Path) -> None:
+        """Write the combined FP32 graph, external weights and alignment configuration."""
+        path = Path(path)
+        config = self._config()
+        with torch.no_grad():
+            export_qwen_aligner(self.model, path)
+        (path / "alignment.json").write_text(json.dumps(config, indent=4), encoding="utf-8")
