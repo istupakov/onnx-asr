@@ -1,9 +1,11 @@
 """Export Cohere Transcribe 2 with packed attention caches and both timing heads."""
 # mypy: allow-subclassing-any
 
+from collections import defaultdict
 from pathlib import Path
 from typing import cast
 
+import numpy as np
 import onnx
 import onnx_ir as ir
 import torch
@@ -18,6 +20,7 @@ from transformers.models.cohere_asr_v2.configuration_cohere_asr_v2 import (
 from transformers.models.cohere_asr_v2.modeling_cohere_asr_v2 import (
     CohereAsrV2Attention,
     CohereAsrV2CrossAttention,
+    CohereAsrV2RMSNorm,
     apply_rotary_pos_emb,
 )
 
@@ -126,6 +129,90 @@ class _CohereDecoder(nn.Module):
         return logits.log_softmax(-1), torch.stack(present)
 
 
+def _pack_qkv(graph: ir.Graph, layers: int) -> None:
+    """Combine the three self-attention projections, keeping their original output order."""
+    groups: dict[ir.Value, list[ir.Node]] = defaultdict(list)
+    for node in graph:
+        if node.op_type != "MatMul" or (x := node.inputs[0]) is None:
+            continue
+        namespace = node.metadata_props.get("namespace", "")
+        if any(f".self_attn.{part}_proj:" in namespace for part in "qkv"):
+            groups[x].append(node)
+
+    if len(groups) != layers:
+        msg = f"Expected {layers} Cohere QKV projections, found {len(groups)}"
+        raise ValueError(msg)
+    for packed, (x, nodes) in enumerate(groups.items()):
+        weights = [n.inputs[1] for n in nodes]
+        arrays = [w.const_value.numpy() for w in weights if w is not None and w.const_value is not None]
+        if len(arrays) != 3:
+            msg = "Missing Cohere QKV weights"
+            raise ValueError(msg)
+        name = f"qkv_{packed}"
+        weight = ir.val(name + "_weight", const_value=ir.tensor(np.concatenate(arrays, axis=1)))
+        widths = ir.val(name + "_widths", const_value=ir.tensor([a.shape[1] for a in arrays], dtype=ir.DataType.INT64))
+        graph.register_initializer(weight)
+        graph.register_initializer(widths)
+        projection = ir.node("MatMul", [x, weight], name=name)
+        projection.outputs[0].type = x.type
+        split = ir.node("Split", [projection.outputs[0], widths], {"axis": -1}, num_outputs=3, name=name + "_split")
+        graph.insert_before(nodes[0], [projection, split])
+        for node, output in zip(nodes, split.outputs, strict=True):
+            original = node.outputs[0]
+            output.type, output.shape = original.type, original.shape
+            original.replace_all_uses_with(output)
+        graph.remove(nodes, safe=True)
+        for w in weights:
+            assert w is not None
+            assert w.name is not None
+            if not w.consumers():
+                del graph.initializers[w.name]
+
+
+def _fuse_rms_norms(graph: ir.Graph, module: nn.Module) -> None:
+    """Expose the standard Div pattern for ORT's SimplifiedLayerNormalization fusion."""
+    # The encoder graph also contains key norms from the decoder's cross-attention.
+    eps = {
+        f"{name}.weight": norm.variance_epsilon
+        for name, norm in module.named_modules()
+        if isinstance(norm, CohereAsrV2RMSNorm)
+    }
+    constants: dict[float, ir.Value] = {}
+    for node in list(graph):
+        if node.op_type != "Reciprocal" or (root := node.inputs[0]) is None:
+            continue
+        sqrt = root.producer()
+        if sqrt is None or sqrt.op_type != "Sqrt" or (variance := sqrt.inputs[0]) is None:
+            continue
+        (mul,) = node.outputs[0].consumers()
+        (scale,) = mul.outputs[0].consumers()
+        if mul.op_type != "Mul" or scale.op_type != "Mul":
+            msg = "Unexpected Cohere RMSNorm graph"
+            raise ValueError(msg)
+        if scale.inputs[0] is not mul.outputs[0]:
+            scale.replace_input_with(1, scale.inputs[0])
+            scale.replace_input_with(0, mul.outputs[0])
+        # Dynamo can simplify away the very small epsilon in the original checkpoint.
+        if (producer := variance.producer()) is not None and producer.op_type == "ReduceMean":
+            weight = scale.inputs[1]
+            assert weight is not None
+            assert weight.name is not None
+            value = eps[weight.name]
+            if value not in constants:
+                epsilon = ir.val(f"rms_eps_{len(constants)}", const_value=ir.tensor(np.float32(value)))
+                graph.register_initializer(epsilon)
+                constants[value] = epsilon
+            add = ir.node("Add", [variance, constants[value]])
+            add.outputs[0].type, add.outputs[0].shape = variance.type, variance.shape
+            graph.insert_before(sqrt, add)
+            sqrt.replace_input_with(0, add.outputs[0])
+        x = mul.inputs[0] if mul.inputs[1] is node.outputs[0] else mul.inputs[1]
+        mul.op_type = "Div"
+        mul.replace_input_with(0, x)
+        mul.replace_input_with(1, root)
+        graph.remove(node, safe=True)
+
+
 def _fix_count_types(graph: ir.Graph) -> None:
     # Dynamo can divide FP32 sums by INT64 counts in the masked group norms.
     # Reuse the FP32 cast already emitted for the mean of the same group.
@@ -153,8 +240,9 @@ def export_cohere(model: CohereAsrV2ForConditionalGeneration, path: Path) -> Non
     encoder_config = model.config.encoder_config
     assert isinstance(encoder_config, CohereAsrV2EncoderConfig)
     encoder_path = path / "encoder-model.onnx"
+    encoder = _CohereEncoder(model).eval()
     program = torch.onnx.export(
-        _CohereEncoder(model).eval(),
+        encoder,
         (torch.zeros(2, encoder_config.num_mel_bins, 401), torch.tensor([400, 273])),
         input_names=["audio_signal", "length"],
         output_names=["encoder_embeddings", "encoder_mask", "alignment_logits", "word_boundary_logits"],
@@ -164,6 +252,8 @@ def export_cohere(model: CohereAsrV2ForConditionalGeneration, path: Path) -> Non
     )
     assert program is not None
     _fix_count_types(program.model.graph)
+    _pack_qkv(program.model.graph, encoder_config.num_hidden_layers)
+    _fuse_rms_norms(program.model.graph, encoder)
     program.save(encoder_path)
     onnx.checker.check_model(str(encoder_path), full_check=True)
 
@@ -190,5 +280,7 @@ def export_cohere(model: CohereAsrV2ForConditionalGeneration, path: Path) -> Non
         opset_version=20,
     )
     assert program is not None
+    _pack_qkv(program.model.graph, len(decoder.decoder.layers))
+    _fuse_rms_norms(program.model.graph, decoder)
     program.save(decoder_path)
     onnx.checker.check_model(str(decoder_path), full_check=True)

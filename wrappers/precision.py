@@ -62,13 +62,21 @@ def _fp32_nodes(model: onnx.ModelProto, source: Path, kind: str) -> list[str]:
     elif kind == "cohere-transcribe-2":
         # FP16 squares and sums overflow in RMSNorm and the word boundary head.
         protected = {"Pow", "ReduceMean", "ReduceSum", "Div", "Sqrt", "Reciprocal"}
+        sqrt_inputs = {node.input[0] for node in model.graph.node if node.op_type == "Sqrt"}
         squares = set()
         for node in model.graph.node:
             # Keep x * x and its mask in FP32 until ReduceSum computes the variance.
             square = node.op_type == "Mul" and node.input[0] == node.input[1]
             if square:
                 squares.add(node.output[0])
-            if node.op_type in protected or square or (node.op_type == "Where" and squares.intersection(node.input)):
+            # Cohere's RMSNorm epsilon is too small to represent in FP16.
+            rms_add = node.op_type == "Add" and node.output[0] in sqrt_inputs
+            if (
+                node.op_type in protected
+                or square
+                or rms_add
+                or (node.op_type == "Where" and squares.intersection(node.input))
+            ):
                 blocked.append(node.name)
     return blocked
 
@@ -196,17 +204,26 @@ def _compact_weights(graph: onnx.GraphProto) -> None:
         graph.node.insert(0, node)
 
 
-def _cohere_alignment_nodes(source: Path) -> list[str]:
-    """Keep the word boundary projection in FP32 to preserve timestamp accuracy."""
+def _cohere_encoder_nodes(source: Path) -> tuple[list[str], list[onnx.NodeProto]]:
+    """Identify the FP32 word boundary head and weight-only FFN projections by their biases."""
     graph = onnx.load(source, load_external_data=False).graph
-    # Dynamo splits the linear layer into a MatMul with a generated name and a bias Add.
+    products = {n.output[0]: n for n in graph.node if n.op_type == "MatMul"}
+    alignment = []
+    down = []
     for node in graph.node:
-        if node.op_type == "Add" and "alignment.projector.encoder_projection.bias" in node.input:
-            names = [n.name for n in graph.node if n.op_type == "MatMul" and n.output[0] in node.input]
-            if len(names) == 1:
-                return names
-    msg = "Could not identify the Cohere word boundary projection"
-    raise ValueError(msg)
+        if node.op_type != "Add":
+            continue
+        for bias, value in (node.input, node.input[::-1]):
+            if value not in products:
+                continue
+            if bias == "alignment.projector.encoder_projection.bias":
+                alignment.append(products[value].name)
+            elif bias.startswith("encoder.layers.") and bias.endswith(".down_proj.bias"):
+                down.append(products[value])
+    if len(alignment) != 1 or not down:
+        msg = "Could not identify the Cohere word boundary and FFN projections"
+        raise ValueError(msg)
+    return alignment, down
 
 
 def _matmul_weights(producers: dict[str, onnx.NodeProto], output: str) -> tuple[str, str, str]:
@@ -274,13 +291,23 @@ def _finish_qwen_int8(source: Path, quantized: Path, target: Path) -> None:
             msg = "Expected one down_proj per Qwen3-ASR decoder layer"
             raise ValueError(msg)
         _share_embedding_weights(original, graph, producers)
-    for node in projections:
-        _weight_only_matmul(graph, producers, node)
+    _restore_projections(model, projections, producers)
+    onnx.save(model, target)
 
+
+def _restore_projections(
+    model: onnx.ModelProto, projections: list[onnx.NodeProto], producers: dict[str, onnx.NodeProto] | None = None
+) -> None:
+    """Remove activation quantization only for the selected MatMuls."""
+    if not projections:
+        return
+    if producers is None:
+        producers = {output: node for node in model.graph.node for output in node.output}
+    for node in projections:
+        _weight_only_matmul(model.graph, producers, node)
     optimized = OnnxModel(model)
     optimized.prune_graph(allow_remove_graph_inputs=False)
     optimized.topological_sort()
-    onnx.save(model, target)
 
 
 def convert_int8(source: Path, target: Path, *, kind: str) -> None:
@@ -291,12 +318,13 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
     qwen = kind == "qwen3-asr"
     ops = ["MatMul"]
     exclude = []
+    weight_only: list[onnx.NodeProto] = []
     if whisper:
         ops.extend(["Gemm", "Gather"])
         # Keep positional embeddings in FP32 in both decoder passes.
         exclude = ["/decoder/embed_positions/Gather", "/decoder/decoder/embed_positions/Gather"]
     elif kind == "cohere-transcribe-2" and source.stem == "encoder-model":
-        exclude = _cohere_alignment_nodes(source)
+        exclude, weight_only = _cohere_encoder_nodes(source)
     if source.stem == "decoder_joint-model":
         ops.append("LSTM")
     with TemporaryDirectory() as tmp:
@@ -330,6 +358,7 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
     if not nemo_encoder and kind != "cohere-transcribe-2":
         return
     model = onnx.load(target)
+    _restore_projections(model, weight_only)
     if kind == "nemo-conformer-aed":
         # SkipLayerNormalization fusion helps Canary 180M (width 512) but hurts v2.
         if not any(w.name.endswith("pos_enc.pe_pack") and w.dims[-1] == 512 for w in model.graph.initializer):
