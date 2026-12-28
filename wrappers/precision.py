@@ -1,4 +1,4 @@
-"""Mixed FP16 and dynamic INT8 conversion for exported ASR graphs."""
+"""Mixed FP16, dynamic INT8 and TinyASR INT4 conversion for exported ASR graphs."""
 
 import shutil
 from pathlib import Path
@@ -94,11 +94,14 @@ def _fp32_nodes(model: onnx.ModelProto, source: Path, kind: str) -> list[str]:
 def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
     """Convert to mixed FP16 while preserving the runtime interface."""
     kind = _precision_kind(kind)
-    if source.stem.endswith(("_decoder", "_joint", "decoder_joint-model")):
+    # Keep the recurrent decoder and joiner in FP32 for faster single-step inference.
+    if source.stem.endswith(("_decoder", "_joint", "decoder_joint-model")) or (
+        kind == "tinyasr" and source.stem in ("decoder", "joiner")
+    ):
         shutil.copyfile(source, target)
         return
-    if source.name == "alignment-model.onnx":
-        # Infer shapes before loading the external weights (>2 GB).
+    if source.name == "alignment-model.onnx" or kind == "tinyasr":
+        # TinyASR needs intermediate types for FP32 convolutions. Infer before loading large external weights.
         model = onnx.shape_inference.infer_shapes(onnx.load(source, load_external_data=False))
         onnx.external_data_helper.load_external_data_for_model(model, str(source.parent))
     else:
@@ -352,30 +355,36 @@ def _restore_projections(
     optimized.topological_sort()
 
 
+def _int8_ops(source: Path, kind: str) -> list[str]:
+    ops = ["MatMul"]
+    if kind == "whisper-ort":
+        ops.extend(["Gemm", "Gather"])
+    elif kind == "tinyasr" and source.stem == "decoder":
+        ops.extend(["LSTM", "Gather"])
+    elif source.stem == "decoder_joint-model" or (kind.startswith("gigaam") and source.stem.endswith("_decoder")):
+        ops.append("LSTM")
+    return ops
+
+
 def convert_int8(source: Path, target: Path, *, kind: str) -> None:
     """Quantize an ASR graph or a Whisper subgraph before BeamSearch assembly."""
     whisper = kind == "whisper-ort"
     gigaam = kind.startswith("gigaam")
     is_joint = gigaam and source.stem.endswith("_joint")
     qwen = _precision_kind(kind) == "qwen3-asr"
-    ops = ["MatMul"]
     exclude = []
     weight_only: list[onnx.NodeProto] = []
     if whisper:
-        ops.extend(["Gemm", "Gather"])
         # Keep positional embeddings in FP32 in both decoder passes.
         exclude = ["/decoder/embed_positions/Gather", "/decoder/decoder/embed_positions/Gather"]
     elif kind == "cohere-transcribe-2" and source.stem == "encoder-model":
         exclude, weight_only = _cohere_encoder_nodes(source)
-    if source.stem == "decoder_joint-model":
-        ops.append("LSTM")
     with TemporaryDirectory() as tmp:
         prepared = Path(tmp) / source.name
         if kind == "nemo-conformer-aed" and source.stem != "decoder-model":
             _prepare_canary(source, prepared)
         elif gigaam and source.stem.endswith("_decoder"):
             # Fold the slices and concatenations that build GigaAM LSTM weights.
-            ops.append("LSTM")
             quant_pre_process(source, prepared, skip_symbolic_shape=True)
         else:
             prepared = source
@@ -387,7 +396,7 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
             prepared,
             quantized,
             use_external_data_format=qwen and source.stem in ("decoder-model", "alignment-model"),
-            op_types_to_quantize=ops,
+            op_types_to_quantize=_int8_ops(source, kind),
             nodes_to_exclude=exclude,
             weight_type=QuantType.QUInt8 if is_joint else QuantType.QInt8,
             per_channel=not whisper,
@@ -407,4 +416,66 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
             del model.graph.value_info[:]
     else:
         _compact_weights(model.graph)
+    onnx.save(model, target)
+
+
+def _pack_int4(weight: onnx.TensorProto, block_size: int) -> tuple[onnx.TensorProto, onnx.TensorProto]:
+    """Pack each output channel into blocks of biased 4-bit values, low nibble first."""
+    matrix = numpy_helper.to_array(weight).T
+    n, k = matrix.shape
+    blocks = np.pad(matrix, ((0, 0), (0, -k % block_size))).reshape(n, -1, block_size)
+    # Match TinyASR's symmetric [-7, 7] codes and FP16 rounding while preserving the FP32 graph interface.
+    scales = (np.abs(blocks).max(axis=-1, keepdims=True) / 7).astype(np.float16).astype(np.float32)
+    scales[scales == 0] = 1
+    codes = (np.clip(np.rint(blocks / scales), -7, 7) + 8).astype(np.uint8)
+    packed = codes[:, :, ::2] | (codes[:, :, 1::2] << 4)
+    return (
+        numpy_helper.from_array(packed, weight.name + "_q4"),
+        numpy_helper.from_array(scales.ravel(), weight.name + "_scale"),
+    )
+
+
+def convert_int4(source: Path, target: Path, *, kind: str) -> None:
+    """Convert TinyASR encoder projections to INT4 and the decoder and joiner to dynamic INT8."""
+    if kind != "tinyasr" or source.stem not in ("encoder", "decoder", "joiner"):
+        msg = f"Unsupported INT4 graph: {kind}/{source.name}"
+        raise ValueError(msg)
+    if source.stem != "encoder":
+        convert_int8(source, target, kind=kind)
+        return
+
+    model = onnx.load(source)
+    graph = model.graph
+    weights = {w.name: w for w in graph.initializer if w.data_type == onnx.TensorProto.FLOAT and len(w.dims) == 2}
+    block_size = 64
+    replaced: set[str] = set()
+    for node in graph.node:
+        if node.op_type != "MatMul" or node.input[1] not in weights:
+            continue
+        name = node.input[1]
+        if name not in replaced:
+            graph.initializer.extend(_pack_int4(weights[name], block_size))
+            replaced.add(name)
+        k, n = weights[name].dims
+        node.CopyFrom(
+            helper.make_node(
+                "MatMulNBits",
+                [node.input[0], name + "_q4", name + "_scale"],
+                list(node.output),
+                name=node.name,
+                domain="com.microsoft",
+                K=k,
+                N=n,
+                bits=4,
+                block_size=block_size,
+                accuracy_level=4,
+            )
+        )
+    # A shared weight can still be needed by another operator.
+    replaced.difference_update(key for node in graph.node for key in node.input)
+    keep = [w for w in graph.initializer if w.name not in replaced]
+    del graph.initializer[:]
+    graph.initializer.extend(keep)
+    if not any(op.domain == "com.microsoft" for op in model.opset_import):
+        model.opset_import.append(helper.make_opsetid("com.microsoft", 1))
     onnx.save(model, target)

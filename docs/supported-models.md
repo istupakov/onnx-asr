@@ -120,6 +120,21 @@ to access these predictions in `result.metadata`.
 |---|---|---|---|---|
 | [`istupakov/sensevoice-small-onnx`](https://huggingface.co/istupakov/sensevoice-small-onnx) | [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) | Mandarin, Cantonese, English, Japanese, Korean | **FP32** (default), `int8`, `fp16` | [FunASR Model License](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE) |
 
+### Telegram TinyASR
+
+Select a [model subfolder](usage.md#model-subfolders) when loading TinyASR and
+[specify the language](usage.md#language-selection) when transcribing audio.
+
+| Model ID | Original model | Languages | ONNX exports | License |
+|---|---|---|---|---|
+| [`istupakov/tinyasr-onnx`](https://huggingface.co/istupakov/tinyasr-onnx) | [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | Multilingual | **FP32** (default), `int8`, `fp16`, `int4` | [GPL-3.0-or-later](https://huggingface.co/TelegramMessenger/TinyASR#license) |
+
+| Subfolder | Supported languages |
+|---|---|
+| `en-ru-uk` | English (`en`), Russian (`ru`), Ukrainian (`uk`) |
+| `en-es-it-pt` | English (`en`), Spanish (`es`), Italian (`it`), Portuguese (`pt`) |
+| `fr-de` | French (`fr`), German (`de`) |
+
 ### Vosk and T-one
 
 The Vosk models listed here and T-one are published under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0).
@@ -147,6 +162,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `qwen3-asr` for Qwen3-ASR with Transformer decoder
 * `qwen3-asr-timestamps` for Qwen3-ASR with Qwen3-ForcedAligner
 * `sensevoice` for SenseVoice with CTC decoder
+* `tinyasr` for Telegram TinyASR Zipformer with RNN-T or TDT decoder
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))
 * `whisper-ort` for Whisper (exported with [onnxruntime](conversion.md#openai-whisper-with-onnxruntime-export))

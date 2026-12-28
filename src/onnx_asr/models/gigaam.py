@@ -154,7 +154,7 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
         assert is_int32_array(encoder_out_lens)
         return encoder_out.transpose(0, 2, 1), encoder_out_lens.astype(np.int64)
 
-    def _create_state(self) -> _STATE_TYPE:
+    def _create_state(self, **kwargs: object | None) -> _STATE_TYPE:
         shape = (self.config.get("decoder_layers", 1), 1, self.config.get("decoder_hidden_size", 320))
         return [np.zeros(shape, dtype=np.float32), np.zeros(shape, dtype=np.float32)]
 

@@ -1,0 +1,321 @@
+"""Full-context PyTorch inference and ONNX export for Telegram TinyASR."""
+# mypy: allow-subclassing-any, allow-untyped-decorators
+
+import json
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from importlib import import_module
+from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
+from types import ModuleType
+
+import numpy as np
+import torch
+from huggingface_hub import snapshot_download
+from safetensors.torch import load_file  # type: ignore[import-not-found, unused-ignore]
+from torch import nn
+
+from onnx_asr.models.tinyasr import _language_masks, _TinyAsrConfig, _token_context
+from onnx_asr.preprocessors.numpy_preprocessor import KaldiPreprocessorNumpy
+
+REVISION = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d"
+_MODULES = ("scaling", "encoder_interface", "subsampling", "zipformer", "decoder", "joiner", "scaling_converter")
+
+
+@contextmanager
+def _load_modules(source: Path) -> Iterator[ModuleType]:
+    """Import the pinned training code with PyTorch equivalents for Icefall and k2 inference calls."""
+    with TemporaryDirectory(prefix="tinyasr_") as tmp:
+        package = ModuleType(Path(tmp).name)
+        package.__path__ = [tmp]
+        for name in _MODULES:
+            code = (source / f"{name}.py").read_text(encoding="utf-8")
+            for dependency in ("scaling", "zipformer", "encoder_interface"):
+                code = code.replace(f"from {dependency} import", f"from .{dependency} import")
+            # Skip unused streaming state methods when TorchScript traces the offline encoder.
+            code = (
+                code.replace("@torch.jit.export", "")
+                .replace("from icefall.utils import torch_autocast", "")
+                .replace("torch_autocast(", 'torch.amp.autocast("cuda", ')
+                .replace("from torch.cuda.amp import custom_bwd, custom_fwd", "")
+                .replace("@custom_fwd", '@torch.amp.custom_fwd(device_type="cuda")')
+                .replace("@custom_bwd", '@torch.amp.custom_bwd(device_type="cuda")')
+                .replace("import k2\n", "")
+                .replace("k2.swoosh_l_forward(", "SwooshLForward(")
+                .replace("k2.swoosh_r_forward(", "SwooshRForward(")
+            )
+            (Path(tmp) / f"{name}.py").write_text(code, encoding="utf-8")
+
+        sys.modules[package.__name__] = package
+        try:
+            for name in _MODULES:
+                import_module(f"{package.__name__}.{name}")
+            yield package
+        finally:
+            for name in _MODULES:
+                sys.modules.pop(f"{package.__name__}.{name}", None)
+            del sys.modules[package.__name__]
+
+
+def _load_checkpoint(model: str) -> tuple[Path, Path, dict[str, torch.Tensor]]:
+    if model not in ("en-ru-uk", "en-es-it-pt", "fr-de"):
+        msg = f"Unsupported TinyASR checkpoint: {model}"
+        raise ValueError(msg)
+    checkpoint = f"checkpoints/float32/{model}"
+    filename = "model.dequantized.safetensors" if model == "fr-de" else "model.safetensors"
+    files = ["config.json", "tokens.json", filename]
+    root = Path(
+        snapshot_download(
+            "TelegramMessenger/TinyASR",
+            revision=REVISION,
+            allow_patterns=[f"train/zipformer_v9a/{name}.py" for name in _MODULES]
+            + [f"{checkpoint}/{name}" for name in files],
+        )
+    )
+    path = root / checkpoint
+    return root / "train/zipformer_v9a", path, load_file(path / filename)
+
+
+class TinyAsr(nn.Module):
+    """TinyASR Zipformer with greedy RNN-T or TDT decoding."""
+
+    masks: torch.Tensor
+
+    def __init__(self, model: str = "en-ru-uk", device: str = "cpu", *, _for_export: bool = False):
+        """Load the float32 checkpoint and its matching model code."""
+        super().__init__()
+        source, self.checkpoint, weights = _load_checkpoint(model)
+        config = json.loads((self.checkpoint / "config.json").read_text(encoding="utf-8"))
+        cfg = config["runtime_config"]
+        stacks = {
+            key[:-2]: tuple(cfg[f"{key[:-2]}.{i}"] for i in range(cfg["n_stacks"])) for key in cfg if key.endswith(".0")
+        }
+        lstm_hidden = weights["decoder.lstm.weight_hh_l0"].shape[1] if "decoder.lstm.weight_hh_l0" in weights else 0
+        durations = (
+            weights["joiner.duration_linear.weight"].shape[0] if "joiner.duration_linear.weight" in weights else 0
+        )
+        self.tdt = bool(durations)
+        with _load_modules(source) as modules:
+            self.lang_embed = nn.Embedding(*weights["lang_embed.weight"].shape)
+            self.encoder_embed = modules.subsampling.Conv2dSubsampling(80, self.lang_embed.embedding_dim)
+            self.encoder = modules.zipformer.Zipformer2(
+                **stacks,
+                encoder_unmasked_dim=stacks["encoder_dim"],
+                pos_dim=cfg["pos_dim"],
+                causal=True,
+                chunk_size=(-1,),
+            )
+            self.decoder = modules.decoder.Decoder(
+                cfg["vocab"], cfg["decoder_dim"], cfg["blank"], cfg["context"], lstm_hidden=lstm_hidden
+            )
+            self.joiner = modules.joiner.Joiner(
+                max(stacks["encoder_dim"]), cfg["decoder_dim"], cfg["joiner_dim"], cfg["vocab"], num_durations=durations
+            )
+            self.load_state_dict({key: weights[key] for key in self.state_dict()})
+            self.to(device).eval()
+
+            if _for_export:
+                modules.scaling_converter.convert_scaled_to_non_scaled(self, inplace=True, is_onnx=True)
+
+        text = config["text_config"]
+        languages = [text[f"lang.{i}"] for i in range(cfg["n_langs"])]
+        self.config: _TinyAsrConfig = {
+            "model_type": "tinyasr",
+            # The scripted encoder has a fixed positional table for 2,000 frames at 50 Hz.
+            "max_audio_samples": 40 * 16_000,
+            "languages": languages,
+            "shared_vocab_size": cfg["shared"],
+            "language_vocab_size": cfg["lang_size"],
+            "context_size": cfg["context"],
+            "blank_idx": cfg["blank"],
+            "eou_idx": 12,
+            "subsampling_factor": 4,
+            "max_tokens_per_step": 5 if self.tdt else 3,
+            "first_block_all": bool(cfg.get("first_block_all", 1)),
+            "language_characters": {
+                code: chars for i, code in enumerate(languages) if (chars := text.get(f"lang.{i}.own"))
+            },
+        }
+        self.preprocessor = KaldiPreprocessorNumpy("kaldi_vosk")
+        self.tokens = json.loads((self.checkpoint / "tokens.json").read_text(encoding="utf-8"))
+        masks = _language_masks(self.tokens, self.config)
+        self.register_buffer("masks", torch.from_numpy(masks).to(device), persistent=False)
+        self.tokens[self.config["eou_idx"]] = ""
+
+    @torch.inference_mode()
+    def transcribe(self, audio: np.ndarray, language: str) -> str:
+        """Transcribe one mono 16 kHz waveform in the selected language."""
+        languages = self.config["languages"]
+        if language not in languages:
+            msg = f"Unsupported TinyASR language: {language}"
+            raise ValueError(msg)
+        lang = languages.index(language)
+        if len(audio) < 1360:  # Subsampling needs at least nine filterbank frames.
+            return ""
+        device = self.lang_embed.weight.device
+        features, lengths = self.preprocessor(audio[None], np.array([len(audio)], dtype=np.int64))
+        x, lens = self.encoder_embed(torch.from_numpy(features).to(device), torch.from_numpy(lengths).to(device))
+        x, _ = self.encoder((x + self.lang_embed.weight[lang]).transpose(0, 1), lens)
+        frames = self.joiner.encoder_proj(x[:, 0])
+        blank = self.config["blank_idx"]
+        size = self.config["context_size"]
+        history = [blank]
+        frame = emitted = 0
+        prediction = None
+        while frame < len(frames):
+            if prediction is None:
+                context = torch.tensor([_token_context(history, size, blank)], device=device)
+                pred = self.decoder(context, need_pad=False, hist=[history])
+                prediction = self.joiner.decoder_proj(pred[0, 0])
+            if self.tdt:
+                logits, durations = self.joiner.forward_tdt(frames[frame], prediction, project_input=False)
+            else:
+                logits = self.joiner(frames[frame], prediction, project_input=False)
+                durations = None
+            token = int(logits.masked_fill(self.masks[lang], -torch.inf).argmax())
+            if token != blank:
+                history.append(token)
+                prediction = None
+                emitted += 1
+                advance = int(durations.argmax()) if durations is not None else 0
+                if emitted == self.config["max_tokens_per_step"]:
+                    advance = max(advance, 1)
+            else:
+                advance = 1 + int(durations[1:].argmax()) if durations is not None else 1
+            if advance:
+                emitted = 0
+            frame += advance
+        return "".join(self.tokens[t] for t in history[1:]).replace("▁", " ").strip()
+
+
+class Encoder(nn.Module):
+    """Project full-context Zipformer frames for a padded batch."""
+
+    def __init__(self, model: TinyAsr):
+        """Reuse the language embedding, subsampling, encoder and projection."""
+        super().__init__()
+        self.embed = model.encoder_embed
+        self.language = model.lang_embed
+        self.encoder = model.encoder
+        self.proj = model.joiner.encoder_proj
+
+    def forward(
+        self, features: torch.Tensor, features_lens: torch.Tensor, language_id: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return batch-major frames and valid output lengths."""
+        x, lengths = self.embed(features, features_lens)
+        padding = torch.arange(x.size(1), device=x.device) >= lengths[:, None]
+        x = x + self.language(language_id)[:, None]
+        x, lengths = self.encoder(x.transpose(0, 1), lengths, src_key_padding_mask=padding)
+        return self.proj(x.transpose(0, 1)), lengths
+
+
+class Decoder(nn.Module):
+    """Advance the prediction network once per emitted token."""
+
+    def __init__(self, model: TinyAsr):
+        """Reuse the prediction network and its projection."""
+        super().__init__()
+        self.decoder = model.decoder
+        self.proj = model.joiner.decoder_proj
+
+    def forward(
+        self, tokens: torch.Tensor, h: torch.Tensor | None = None, c: torch.Tensor | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Combine the two-token context with the incremental LSTM output."""
+        d = self.decoder
+        if h is None or c is None:
+            output: torch.Tensor = self.proj(d(tokens, need_pad=False)[:, 0])
+            return output
+        z, (h, c) = d.lstm(d.embedding(tokens[:, -1:]), (h, c))
+        prediction = d(tokens, need_pad=False) + d.lstm_gate * d.lstm_proj(z)
+        return self.proj(prediction[:, 0]), h, c
+
+
+class Joiner(nn.Module):
+    """Compute unmasked token and duration logits from projected inputs."""
+
+    def __init__(self, model: TinyAsr):
+        """Reuse the token head and optional duration head."""
+        super().__init__()
+        self.joiner = model.joiner
+        self.tdt = model.tdt
+
+    def forward(
+        self, encoder_out: torch.Tensor, decoder_out: torch.Tensor
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        """Score one frame per hypothesis."""
+        join = self.joiner.forward_tdt if self.tdt else self.joiner
+        output: torch.Tensor | tuple[torch.Tensor, torch.Tensor] = join(encoder_out, decoder_out, project_input=False)
+        return output
+
+
+def export(path: str | Path, model: str = "en-ru-uk") -> None:
+    """Export three FP32 graphs, the original tokens and the onnx-asr configuration.
+
+    The upstream scaling converter requires torch.jit.script (PyTorch < 2.16).
+    """
+    import onnx  # noqa: PLC0415
+
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    asr = TinyAsr(model, _for_export=True)
+
+    def export_graph(
+        name: str,
+        module: nn.Module,
+        args: tuple[torch.Tensor, ...],
+        inputs: list[str],
+        outputs: list[str],
+    ) -> None:
+        axes = {key: {1 if key in ("h", "c", "h_out", "c_out") else 0: "batch"} for key in inputs + outputs}
+        module.eval()
+        if isinstance(module, Encoder):
+            axes["features"][1] = "frames"
+            axes["encoder_out"][1] = "encoded_frames"
+            module = torch.jit.trace(module, args, check_trace=False)  # type: ignore[no-untyped-call, unused-ignore]
+        filename = path / f"{name}.onnx"
+        torch.onnx.export(
+            module,
+            args,
+            filename,
+            input_names=inputs,
+            output_names=outputs,
+            dynamic_axes=axes,
+            opset_version=18,
+            dynamo=False,
+        )
+        onnx.checker.check_model(str(filename), full_check=True)
+
+    export_graph(
+        "encoder",
+        Encoder(asr),
+        (torch.randn(1, 512, 80), torch.tensor([512]), torch.tensor([0])),
+        ["features", "features_lens", "language_id"],
+        ["encoder_out", "encoder_out_lens"],
+    )
+    tokens = torch.zeros(1, asr.config["context_size"], dtype=torch.long)
+    if asr.decoder.lstm_hidden:
+        state = torch.zeros(1, 1, asr.decoder.lstm_hidden)
+        export_graph(
+            "decoder",
+            Decoder(asr),
+            (tokens, state, state.clone()),
+            ["tokens", "h", "c"],
+            ["decoder_out", "h_out", "c_out"],
+        )
+    else:
+        export_graph("decoder", Decoder(asr), (tokens,), ["tokens"], ["decoder_out"])
+
+    projected = torch.zeros(1, asr.joiner.encoder_proj.out_features)
+    export_graph(
+        "joiner",
+        Joiner(asr),
+        (projected, projected.clone()),
+        ["encoder_out", "decoder_out"],
+        ["logits", "durations"] if asr.tdt else ["logits"],
+    )
+    copyfile(asr.checkpoint / "tokens.json", path / "tokens.json")
+    (path / "config.json").write_text(json.dumps(asr.config, indent=2) + "\n", encoding="utf-8")

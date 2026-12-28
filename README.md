@@ -75,6 +75,7 @@ The package supports the following modern ASR model architectures. See [supporte
 * FunAudioLLM SenseVoiceSmall (with a CTC decoder)
 * Cohere Transcribe 2.0 Nano (with a Transformer decoder and word timestamps)
 * Qwen3-ASR (with a Transformer decoder and optional word timestamps)
+* Telegram TinyASR (Zipformer with RNN-T and TDT decoders)
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
 * Hugging Face Wav2Vec2 / XLS-R (with a CTC decoder)
