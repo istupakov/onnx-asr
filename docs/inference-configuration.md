@@ -24,7 +24,7 @@ to override the repository for a known model name. Optionally select a
 
 [`quantization`][onnx_asr.load_model(quantization)] selects an existing export variant; it does not convert the
 model at load time. Omit it (or pass `None`) to load the default files. Values
-such as `"int8"` and `"fp16"` work only if the selected export supplies the
+such as `"int8"`, `"int4"` and `"fp16"` work only if the selected export supplies the
 corresponding files.
 
 ```py

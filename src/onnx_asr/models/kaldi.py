@@ -79,7 +79,7 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
         assert is_int64_array(encoder_out_lens)
         return encoder_out, encoder_out_lens
 
-    def _create_state(self) -> _STATE_TYPE:
+    def _create_state(self, **kwargs: object | None) -> _STATE_TYPE:
         return {}
 
     def _decode(

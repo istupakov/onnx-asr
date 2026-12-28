@@ -43,7 +43,7 @@ Optionally, simplify and optimize the exported ONNX graphs with [OnnxSlim](https
 ## INT8 and mixed FP16
 
 For NeMo Conformer, Canary, Cohere Transcribe 2, GigaAM v4, GigaAM Multilingual v2,
-Qwen3-ASR and SenseVoice, run either command from the repository root. For
+Qwen3-ASR, SenseVoice and TinyASR, run either command from the repository root. For
 [Whisper ORT](#openai-whisper-with-onnxruntime-export), this converter supports FP16 only. Replace
 `model-dir` with the directory containing the FP32 graphs and `config.json`.
 
@@ -192,6 +192,33 @@ SenseVoiceASR("FunAudioLLM/SenseVoiceSmall").export("sensevoice-onnx")
 ```
 
 The wrapper saves `model.onnx` (FP32), `config.json` and `vocab.txt`.
+
+## Telegram TinyASR
+
+From the repository root, install the export dependencies.
+
+```sh
+pip install -e ".[cpu,hub]" "torch>=2.15,<2.16" safetensors onnx onnxscript
+```
+
+Choose a [TinyASR subfolder](supported-models.md#telegram-tinyasr) and pass its
+name as `model`.
+
+```py
+from wrappers.tinyasr import export
+
+export("tinyasr-onnx/en-ru-uk", model="en-ru-uk")
+```
+
+The wrapper saves `encoder.onnx`, `decoder.onnx` and `joiner.onnx` in FP32.
+Keep `config.json` and `tokens.json` in the same directory for all variants.
+
+Use the [precision converter](#int8-and-mixed-fp16) for INT8 or mixed FP16.
+For INT4, run the following command.
+
+```sh
+python -m wrappers.convert tinyasr-onnx/en-ru-uk int4
+```
 
 ## OpenAI Whisper (with `onnxruntime` export)
 

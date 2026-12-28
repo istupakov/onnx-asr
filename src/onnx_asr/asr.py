@@ -274,7 +274,7 @@ class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
     def _max_tokens_per_step(self) -> int: ...
 
     @abstractmethod
-    def _create_state(self) -> S: ...
+    def _create_state(self, **kwargs: object | None) -> S: ...
 
     @abstractmethod
     def _decode(
@@ -305,7 +305,7 @@ class _AsrWithTransducerDecoding(_AsrWithDecoding, Generic[S]):
         emitted = [0] * size
         limit = self._max_tokens_per_step
         active = [i for i in range(size) if lengths[i] > 0]
-        states = [self._create_state() for _ in lengths]
+        states = [self._create_state(**kwargs) for _ in lengths]
 
         # Each active recording contributes one frame, even when TDT durations differ.
         while active:

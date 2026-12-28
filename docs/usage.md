@@ -210,6 +210,19 @@ property reports the detected or configured speech language when available.
 
     `result.language` gives the model's prediction or `None` for `nospeech`.
 
+=== "TinyASR"
+
+    TinyASR requires an explicit language code. See the
+    [supported languages](supported-models.md#telegram-tinyasr) for each subfolder.
+
+    ```py
+    import onnx_asr
+
+    model = onnx_asr.load_model("istupakov/tinyasr-onnx", subfolder="en-ru-uk").with_timestamps()
+    result = model.recognize("russian.wav", language="ru")
+    print(result.text, result.language)
+    ```
+
 === "Whisper"
 
     Whisper detects the language by default. Set `language` to select one explicitly.
@@ -358,12 +371,9 @@ If any item in a batch is shorter, recognition raises
 returns the maximum duration of a single ASR segment in seconds or `None` if unknown.
 With [VAD](#vad-voice-activity-detection), this limit applies to each segment.
 Exceeding a known limit raises [`AudioTooLongError`][onnx_asr.utils.AudioTooLongError].
-For Whisper, the limit is 30 seconds.
 
-Qwen3-ASR supports up to 1200 seconds per segment, or 400 seconds with word timestamps.
-
-For Cohere Transcribe 2, we recommend segments of up to 35 seconds.
-The model can skip speech in longer segments even when recognition succeeds.
+Some models may produce incomplete transcripts on long recordings even when
+recognition succeeds. Check the model card for recommended segment durations.
 Use [VAD](#vad-voice-activity-detection) to split longer recordings.
 
 ## Long recordings and speech intervals { #vad-voice-activity-detection }
@@ -607,18 +617,13 @@ Set [`subfolder`][onnx_asr.load_model(subfolder)] to a directory relative to the
 repository root or local `path`. Omit it to use the model's default subfolder,
 or pass `""` to select the root.
 
-For example, select the combined INT8 export for Orukeet. This subfolder is
-the default for `oruk/orukeet`:
+For example, select the French and German [TinyASR model](supported-models.md#telegram-tinyasr).
 
 ```py
 import onnx_asr
 
-model = onnx_asr.load_model(
-    "oruk/orukeet",
-    subfolder="onnx/combined-v0.1.0-int8",
-    quantization="int8",
-)
-print(model.recognize("test.wav"))
+model = onnx_asr.load_model("istupakov/tinyasr-onnx", subfolder="fr-de")
+print(model.recognize("german.wav", language="de"))
 ```
 
 See [supported model types](supported-models.md#supported-model-types) for custom exports.
@@ -646,7 +651,7 @@ The argument is ignored when loading existing local files.
 
 ### Quantized models
 
-To load an INT8 or FP16 export, see [Quantized models](inference-configuration.md#quantized-models).
+For available export variants and quantization settings, see [Quantized models](inference-configuration.md#quantized-models).
 
 ### TensorRT
 

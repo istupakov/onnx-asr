@@ -16,6 +16,7 @@ from onnx_asr.models.qwen import Qwen3Asr
 from onnx_asr.models.sensevoice import SenseVoice
 from onnx_asr.models.silero import SileroVad
 from onnx_asr.models.ten import TenVad
+from onnx_asr.models.tinyasr import TinyAsr
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wav2vec2 import Wav2Vec2Ctc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
@@ -66,6 +67,7 @@ AsrTypeNames = Literal[
     "qwen3-asr-timestamps",
     "sensevoice",
     "t-one-ctc",
+    "tinyasr",
     "vosk",
     "wav2vec2-ctc",
     "whisper-ort",
@@ -97,6 +99,7 @@ AsrTypes: TypeAlias = (
     | NemoConformerAED
     | Qwen3Asr
     | SenseVoice
+    | TinyAsr
     | TOneCtc
     | Wav2Vec2Ctc
     | WhisperHf
@@ -227,6 +230,12 @@ _KALDI_RNNT = ModelSpec(
     KaldiTransducer,
     _file_patterns({"encoder": "*/encoder", "decoder": "*/decoder", "joiner": "*/joiner"}, vocab="*/tokens.txt"),
 )
+_TINYASR = ModelSpec(
+    TinyAsr,
+    _file_patterns(
+        {"encoder": "encoder", "decoder": "decoder", "joiner": "joiner"}, tokens="tokens.json", config="config.json"
+    ),
+)
 _T_ONE_CTC = ModelSpec(TOneCtc, _file_patterns({"model": "model"}))
 _WHISPER_ORT = ModelSpec(
     WhisperOrt, _file_patterns({"model": "whisper-*_beamsearch"}, vocab="vocab.json", added_tokens="added_tokens.json")
@@ -254,6 +263,7 @@ _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     **_gigaam_specs(),
     **_nemo_specs(),
     "oruk/orukeet": _ORUKEET,
+    "tinyasr": _TINYASR,
     "kaldi-rnnt": _KALDI_RNNT,
     "vosk": _KALDI_RNNT,
     "alphacep/vosk-model-ru": _KALDI_RNNT,

@@ -1,4 +1,4 @@
-"""Convert exported ASR graphs to mixed FP16 or dynamic INT8."""
+"""Convert exported ASR graphs to mixed FP16, dynamic INT8 or TinyASR INT4."""
 
 import argparse
 import json
@@ -6,10 +6,12 @@ from pathlib import Path
 
 import onnx
 
-from wrappers.precision import convert_fp16, convert_int8
+from wrappers.precision import convert_fp16, convert_int4, convert_int8
 
 
 def _sources(directory: Path, kind: str) -> list[Path]:
+    if kind == "tinyasr":
+        return [directory / name for name in ("encoder.onnx", "decoder.onnx", "joiner.onnx")]
     if kind == "whisper-ort":
         return sorted(directory.glob("whisper-*_beamsearch.onnx"))
     if kind.startswith("gigaam"):
@@ -41,7 +43,7 @@ def main() -> None:
     """Convert all FP32 graphs in one ASR export directory."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("precision", choices=("int8", "fp16"))
+    parser.add_argument("precision", choices=("int8", "fp16", "int4"))
     args = parser.parse_args()
     directory = args.directory
     configs = (directory / "config.json", directory / "alignment.json")
@@ -55,6 +57,9 @@ def main() -> None:
         parser.error(
             "Export Whisper INT8 from the checkpoint with python -m wrappers.whisper_onnx CHECKPOINT DIRECTORY --int8"
         )
+    if args.precision == "int4" and kind != "tinyasr":
+        parser.error("INT4 conversion is only supported for TinyASR")
+    convert = {"fp16": convert_fp16, "int8": convert_int8, "int4": convert_int4}[args.precision]
     sources = _sources(directory, kind)
     if not sources:
         parser.error("No supported FP32 graphs found")
@@ -65,10 +70,7 @@ def main() -> None:
         target = source.with_suffix(f".{args.precision}.onnx")
         if target.exists() and source.samefile(target):
             parser.error("The converted graph must not overwrite the FP32 source")
-        if args.precision == "fp16":
-            convert_fp16(source, target, kind=kind)
-        else:
-            convert_int8(source, target, kind=kind)
+        convert(source, target, kind=kind)
         onnx.checker.check_model(str(target), full_check=True)
 
 
