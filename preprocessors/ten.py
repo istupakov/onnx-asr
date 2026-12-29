@@ -53,7 +53,7 @@ def create_preprocessor(*, conv: bool = False) -> OnnxFunction[..., Any]:
         else:
             waveforms = op.Pad(waveforms, pads=op.Constant(value=[0, 0, 0, n_fft - win_length]))
             padded_window = op.Pad(window, pads=op.Constant(value=[0, n_fft - win_length]))
-            image = op.STFT(waveforms, hop_length, padded_window)
+            image = op.STFT(op.Unsqueeze(waveforms, axes=[-1]), hop_length, padded_window)
             spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
         mel_spectrogram = op.MatMul(spectrogram, melscale_fbanks)
         log_mel_spectrogram = op.Log(mel_spectrogram + log_zero_guard_value)
