@@ -125,7 +125,7 @@ class TinyAsr(nn.Module):
             "model_type": "tinyasr",
             # The scripted encoder has a fixed positional table for 2,000 frames at 50 Hz.
             "max_audio_samples": 40 * 16_000,
-            "languages": languages,
+            "language_slots": {code: i for i, code in enumerate(languages)},
             "shared_vocab_size": cfg["shared"],
             "language_vocab_size": cfg["lang_size"],
             "context_size": cfg["context"],
@@ -147,11 +147,11 @@ class TinyAsr(nn.Module):
     @torch.inference_mode()
     def transcribe(self, audio: np.ndarray, language: str) -> str:
         """Transcribe one mono 16 kHz waveform in the selected language."""
-        languages = self.config["languages"]
+        languages = self.config["language_slots"]
         if language not in languages:
             msg = f"Unsupported TinyASR language: {language}"
             raise ValueError(msg)
-        lang = languages.index(language)
+        lang = languages[language]
         if len(audio) < 1360:  # Subsampling needs at least nine filterbank frames.
             return ""
         device = self.lang_embed.weight.device

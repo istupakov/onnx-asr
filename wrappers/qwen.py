@@ -73,7 +73,7 @@ class QwenASR:
             "asr_text_token_id": marker,
             "prompt_prefix": prompt[:audio],
             "prompt_suffix": prompt[audio + 1 :],
-            "language_prompts": languages,
+            "language_slots": languages,
         }
 
     def export(self, path: str | Path) -> None:

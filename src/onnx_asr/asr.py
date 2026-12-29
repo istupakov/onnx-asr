@@ -1,19 +1,17 @@
 """Base ASR classes."""
 
-import json
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
-from functools import cached_property
-from pathlib import Path
-from typing import Generic, Literal, Protocol, TypedDict, TypeVar
+from dataclasses import dataclass, replace
+from typing import ClassVar, Generic, Literal, Protocol, TypedDict, TypeVar, cast
 
 import numpy as np
 import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider
 from onnx_asr.preprocessors.preprocessor import Preprocessor
-from onnx_asr.utils import AudioTooLongError, AudioTooShortError, log_softmax, read_model_card, read_vocab
+from onnx_asr.resolver import ModelFiles
+from onnx_asr.utils import AudioTooLongError, AudioTooShortError, log_softmax, read_vocab
 
 S = TypeVar("S")
 
@@ -52,12 +50,47 @@ class AsrConfig(TypedDict, total=False):
     max_audio_samples: int
 
 
+@dataclass(frozen=True, kw_only=True)
+class AsrModelInfo:
+    """Input requirements and supported languages of a speech recognizer."""
+
+    sample_rate: Literal[8_000, 16_000] = 16_000
+    supported_languages: tuple[str, ...] | None = None
+    max_audio_samples: int | None = None
+
+    @property
+    def max_audio_duration_s(self) -> float | None:
+        """Maximum audio duration per segment in seconds, or None if unknown."""
+        return self.max_audio_samples / self.sample_rate if self.max_audio_samples is not None else None
+
+
 class Asr(Protocol):
     """ASR protocol."""
 
-    @staticmethod
-    def _get_sample_rate() -> Literal[8_000, 16_000]:
-        return 16_000
+    default_model_info: ClassVar[AsrModelInfo] = AsrModelInfo()
+
+    @classmethod
+    def get_model_info(cls, model_files: ModelFiles) -> AsrModelInfo:
+        """Describe the export using its configuration and model card."""
+        info = cls.default_model_info
+        limit = model_files.config.get("max_audio_samples")
+        if info.max_audio_samples is None and isinstance(limit, int):
+            info = replace(info, max_audio_samples=limit)
+        languages: tuple[str, ...] = ()
+        slots = model_files.config.get("language_slots")
+        if isinstance(slots, dict):
+            languages = tuple(sorted(slots.keys() - {"auto", "nospeech"}))
+        if not languages:
+            declared = model_files.metadata.get("language")
+            if isinstance(declared, str):
+                declared = [declared]
+            if isinstance(declared, list):
+                codes = {code.strip().lower() for code in declared if isinstance(code, str)}
+                languages = tuple(sorted(codes - {""}))
+        return replace(info, supported_languages=languages) if languages else info
+
+    model_info: AsrModelInfo
+    """Information about the loaded model."""
 
     @property
     def supported_languages(self) -> tuple[str, ...] | None:
@@ -81,7 +114,7 @@ class BaseAsr(Asr):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
@@ -89,57 +122,36 @@ class BaseAsr(Asr):
         """Create ASR.
 
         Args:
-            model_files: Dict with paths to model files.
+            model_files: Resolved files and configuration.
             preprocessor_factory: Factory for preprocessor creation.
             onnx_options: Options for onnxruntime InferenceSession.
             decoder_config: ONNX Runtime session options for decoding.
 
         """
-        if "config" in model_files:
-            with model_files["config"].open("rt", encoding="utf-8") as f:
-                self.config: AsrConfig = json.load(f)
-        else:
-            self.config = {}
-
-        self._readme = model_files.get("readme")
+        self.config = cast(AsrConfig, model_files.config)
+        self.model_info = self.get_model_info(model_files)
         self.runtime_config = onnx_options
         self.decoder_config = onnx_options if decoder_config is None else decoder_config
         self.clamp_encoder_out_lens = False
         self._preprocessor = preprocessor_factory(self._preprocessor_name)
 
-    @cached_property
+    @property
     def supported_languages(self) -> tuple[str, ...] | None:
         """Sorted input speech language codes, or None if unknown."""
-        return self._get_supported_languages()
-
-    def _get_supported_languages(self) -> tuple[str, ...] | None:
-        if self._readme is None:
-            return None
-        languages = read_model_card(self._readme).get("language")
-        if isinstance(languages, str):
-            languages = [languages]
-        if not isinstance(languages, list):
-            return None
-        codes = {code.strip().lower() for code in languages if isinstance(code, str)}
-        return tuple(sorted(filter(None, codes))) or None
-
-    @property
-    def _max_audio_samples(self) -> int | None:
-        return self.config.get("max_audio_samples")
+        return self.model_info.supported_languages
 
     @property
     def max_audio_duration_s(self) -> float | None:
         """Maximum audio duration per ASR segment in seconds, or None if unknown."""
-        samples = self._max_audio_samples
-        return samples / self._get_sample_rate() if samples is not None else None
+        return self.model_info.max_audio_duration_s
 
     def _check_audio_duration(self, waveforms_len: npt.NDArray[np.int64]) -> None:
-        sample_rate = self._get_sample_rate()
+        sample_rate = self.model_info.sample_rate
         minimum = sample_rate // 10  # 100 ms
         if (length := int(waveforms_len.min(initial=minimum))) < minimum:
             raise AudioTooShortError(length, minimum, sample_rate)
 
-        limit = self._max_audio_samples
+        limit = self.model_info.max_audio_samples
         if limit is not None and (length := int(waveforms_len.max(initial=0))) > limit:
             raise AudioTooLongError(length, limit, sample_rate)
 
@@ -157,15 +169,15 @@ class _AsrWithVocab(BaseAsr):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
 
-        if "vocab" in model_files:
-            self._vocab = {i: token.replace("\u2581", " ") for i, token in read_vocab(model_files["vocab"])}
+        if "vocab" in model_files.paths:
+            self._vocab = {i: token.replace("\u2581", " ") for i, token in read_vocab(model_files.paths["vocab"])}
             self._vocab_size = len(self._vocab)
             if (blank_idx := next((id for id, token in self._vocab.items() if token == "<blk>"), None)) is not None:
                 self._blank_idx = blank_idx

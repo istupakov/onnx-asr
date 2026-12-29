@@ -312,7 +312,7 @@ class AsrAdapter(ABC, Generic[R, S]):
         batches = read_wav_files(waveform, sample_rate, channel, batch_size=read_batch_size)
         if isinstance(waveform, list) and not waveform:
             return iter(())
-        rate = self.asr._get_sample_rate()
+        rate = self.asr.model_info.sample_rate
 
         def segment_waveforms() -> Iterator[_Segment]:
             indexed_groups = iter(enumerate(groups))
@@ -515,14 +515,14 @@ class VadAdapter:
 
     @cached_property
     def _resampler(self) -> Resampler:
-        return self._resampler_factory(self.vad.supported_sample_rates[0])
+        return self._resampler_factory(self.vad.model_info.supported_sample_rates[0])
 
     def _prepare_batch(self, batch: _AudioBatch) -> tuple[AudioStream, Literal[8_000, 16_000], list[float]]:
         audio, input_lengths, input_rate = batch
-        if input_rate in self.vad.supported_sample_rates:
+        if input_rate in self.vad.model_info.supported_sample_rates:
             rate, lengths = input_rate, input_lengths
         else:
-            rate = self.vad.supported_sample_rates[0]
+            rate = self.vad.model_info.supported_sample_rates[0]
             audio, lengths = self._resampler(audio, input_lengths, input_rate)
         durations = [int(length) / input_rate for length in input_lengths]
         return AudioStream((AudioChunk(audio, lengths),), batch_size=len(audio)), rate, durations
@@ -691,8 +691,8 @@ class _VadAsrAdapter(Generic[R, S]):
 
         self.asr = asr
         self.resampler = resampler
-        rate = asr._get_sample_rate()
-        if rate not in vad.supported_sample_rates:
+        rate = asr.model_info.sample_rate
+        if rate not in vad.model_info.supported_sample_rates:
             msg = f"VAD does not support the ASR sample rate of {rate} Hz."
             raise ValueError(msg)
         self.vad = vad
@@ -802,7 +802,7 @@ class _VadAsrAdapter(Generic[R, S]):
             RecognizeOptions, {k: v for k, v in kwargs.items() if k not in SegmentationOptions.__optional_keys__}
         )
         vad_options: SegmentationOptions = {**self._default_vad_options, **overrides}
-        rate = self.asr._get_sample_rate()
+        rate = self.asr.model_info.sample_rate
 
         def segment_batches() -> Iterator[_Segment]:
             offset = 0

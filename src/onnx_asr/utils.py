@@ -39,17 +39,6 @@ def decode_utf8(pieces: Sequence[bytes]) -> list[str]:
     return [decoder.decode(piece, final=i == len(pieces) - 1) for i, piece in enumerate(pieces)]
 
 
-def read_model_card(path: Path) -> dict[str, object]:
-    """Read local Hugging Face model card metadata, or return an empty dict if unavailable."""
-    try:
-        from huggingface_hub import ModelCard  # noqa: PLC0415
-
-        card = ModelCard(path.read_text(encoding="utf-8"), ignore_metadata_errors=True)
-        return cast(dict[str, object], card.data.to_dict())  # type: ignore[no-untyped-call]
-    except Exception:  # noqa: BLE001
-        return {}
-
-
 def is_supported_sample_rate(sample_rate: int) -> TypeGuard[SampleRates]:
     """Sample rate is supported."""
     return sample_rate in get_args(SampleRates)

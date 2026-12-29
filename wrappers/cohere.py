@@ -3,7 +3,6 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -11,12 +10,14 @@ import torch
 from huggingface_hub import snapshot_download
 from transformers import AutoProcessor, CohereAsrV2ForConditionalGeneration
 
-from onnx_asr.asr import TimestampedResult
+from onnx_asr.asr import AsrModelInfo, TimestampedResult
 from wrappers.cohere_onnx import export_cohere
 
 
 class CohereASR:
     """Cohere Transcribe 2 and Nano from a Hugging Face repository or local directory."""
+
+    model_info = AsrModelInfo()
 
     def __init__(self, model_name: str | Path, device: str = "cpu"):
         """Load the processor and FP32 weights from the same snapshot."""
@@ -39,10 +40,6 @@ class CohereASR:
             .to(device)
             .eval()
         )
-
-    @staticmethod
-    def _get_sample_rate() -> Literal[8_000, 16_000]:
-        return 16_000
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None

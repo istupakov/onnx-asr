@@ -207,6 +207,7 @@ def test_whisper_language_not_supported(
     model_type: type[WhisperOrt] | type[WhisperHf], language: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asr = model_type.__new__(model_type)
+    asr.model_info = model_type.default_model_info
     asr._tokens = {"<|en|>": 1, "<|transcribe|>": 2}
     asr._language_tokens = {"en": 1}
     encode = Mock()

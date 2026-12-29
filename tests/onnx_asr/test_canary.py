@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -9,6 +8,7 @@ from onnxruntime import OrtValue
 from onnx_asr.models.ctc_alignment import align_tokens
 from onnx_asr.models.nemo import NemoConformerAED
 from onnx_asr.onnx import OnnxSessionOptions
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import LanguageNotSupportedError
 
 
@@ -56,16 +56,14 @@ def make_model(
     vocab = tmp_path / "vocab.txt"
     vocab.write_text("".join(f"{token} {i}\n" for i, token in enumerate(tokens)), encoding="utf-8")
     files = {"vocab": vocab, "encoder": tmp_path / "encoder.onnx", "decoder": tmp_path / "decoder-model.onnx"}
-    if layers is not None:
-        files["config"] = tmp_path / "config.json"
-        files["config"].write_text(json.dumps({"decoder_layers": layers, "decoder_hidden_size": 64}), encoding="utf-8")
+    config: dict[str, object] = {} if layers is None else {"decoder_layers": layers, "decoder_hidden_size": 64}
     if options is None:
         sessions = [Mock(), decoder]
         if alignment is not None:
             files["alignment"] = tmp_path / "alignment-model.onnx"
             sessions.append(alignment)
         monkeypatch.setattr("onnx_asr.models.nemo.create_onnx_session", Mock(side_effect=sessions))
-    return NemoConformerAED(files, Mock(), options or {}, decoder_config=decoder_config)
+    return NemoConformerAED(ModelFiles(files, config), Mock(), options or {}, decoder_config=decoder_config)
 
 
 def encoder_outputs(batch: int) -> tuple[OrtValue, OrtValue]:

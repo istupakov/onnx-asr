@@ -5,7 +5,7 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import nemo.collections.asr as nemo_asr
 import numpy as np
@@ -14,13 +14,15 @@ import onnx
 import torch
 from nemo.utils.nemo_logging import Logger
 
-from onnx_asr.asr import TimestampedResult
+from onnx_asr.asr import AsrModelInfo, TimestampedResult
 from wrappers.canary_onnx import export_canary_decoder
 from wrappers.transducer import transducer_config
 
 
 class NemoASR:
     """Wrapper model for NeMo Toolkit ASR."""
+
+    model_info = AsrModelInfo()
 
     def __init__(self, model_name: str, device: str = "cpu", decoder_type: str | None = None):
         """Create wrapper."""
@@ -51,10 +53,6 @@ class NemoASR:
         """Switch a CTC or transducer model to batched greedy decoding."""
         options = {"decoder_type": self.decoder_type} if self.decoder_type else {}
         self.model.change_decoding_strategy({"strategy": "greedy_batch"}, **options)
-
-    @staticmethod
-    def _get_sample_rate() -> Literal[8_000, 16_000]:
-        return 16_000
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None

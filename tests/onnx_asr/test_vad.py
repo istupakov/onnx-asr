@@ -10,8 +10,17 @@ import soundfile as sf
 
 import onnx_asr
 from onnx_asr.adapters import SegmentResult, TextResultsAsrAdapter, TimestampedSegmentResult, VadAdapter
-from onnx_asr.asr import TimestampedResult
-from onnx_asr.vad import AudioChunk, AudioStream, DetectedSpan, ProbabilityChunk, Vad, iter_vad_frames, segment_chunks
+from onnx_asr.asr import AsrModelInfo, TimestampedResult
+from onnx_asr.vad import (
+    AudioChunk,
+    AudioStream,
+    DetectedSpan,
+    ProbabilityChunk,
+    Vad,
+    VadModelInfo,
+    iter_vad_frames,
+    segment_chunks,
+)
 
 
 @pytest.fixture
@@ -30,10 +39,10 @@ def test_vad_preserves_token_end_timestamps(segment_chunks_mock: Mock, end_times
     asr = Mock()
     asr.recognize_batch.side_effect = lambda *_args, **_kwargs: iter([result, result])
 
-    asr._get_sample_rate.return_value = 16_000
+    asr.model_info = AsrModelInfo()
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
     factory = Mock()
-    vad = VadAdapter(Mock(supported_sample_rates=(16_000,)), factory)
+    vad = VadAdapter(Mock(model_info=VadModelInfo()), factory)
     model = TextResultsAsrAdapter(asr, resampler)
     audio = np.zeros(1600, dtype=np.float32)
     actual = list(model.with_vad(vad).with_timestamps().recognize(audio))
@@ -51,9 +60,8 @@ def test_vad_preserves_token_end_timestamps(segment_chunks_mock: Mock, end_times
 def test_segment_metadata_and_itn(segment_chunks_mock: Mock) -> None:
     spans = [(160, 480), (640, 960)]
     segment_chunks_mock.side_effect = lambda *_args, **_kwargs: (DetectedSpan(0, *s) for s in spans)
-    vad = VadAdapter(Mock(supported_sample_rates=(16_000,)), Mock())
-    asr = Mock()
-    asr._get_sample_rate.return_value = 16_000
+    vad = VadAdapter(Mock(model_info=VadModelInfo()), Mock())
+    asr = Mock(model_info=AsrModelInfo())
     metadata = [{"language": "en", "event": "Speech"}, {"language": "de"}]
     asr.recognize_batch.side_effect = lambda *_args, **_kwargs: (TimestampedResult("a", metadata=m) for m in metadata)
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
@@ -67,8 +75,7 @@ def test_segment_metadata_and_itn(segment_chunks_mock: Mock) -> None:
 
 
 def test_recognize_external_segments() -> None:
-    asr = Mock()
-    asr._get_sample_rate.return_value = 8000
+    asr = Mock(model_info=AsrModelInfo(sample_rate=8_000))
     asr.recognize_batch.side_effect = lambda rows, _lengths, **_kwargs: (TimestampedResult("a") for _ in rows)
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio[:, ::2], lengths // 2))
     adapter = TextResultsAsrAdapter(asr, resampler)
@@ -88,10 +95,9 @@ def test_recognize_external_segments() -> None:
 
 
 def test_recognize_segments_uses_original_duration(segment_chunks_mock: Mock) -> None:
-    asr = Mock()
-    asr._get_sample_rate.return_value = 16_000
+    asr = Mock(model_info=AsrModelInfo())
     asr.recognize_batch.return_value = iter([TimestampedResult("a")])
-    backend = Mock(supported_sample_rates=(16_000,))
+    backend = Mock(model_info=VadModelInfo())
     segment_chunks_mock.return_value = iter([DetectedSpan(0, 0, 16_001)])
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio[:, ::3], (lengths + 2) // 3))
     vad = VadAdapter(backend, Mock(return_value=resampler))
@@ -119,8 +125,7 @@ def test_recognize_batches_segments_across_recordings(use_vad: bool, tmp_path: P
         np.full(320, 0.75, dtype=np.float32),
     ]
     spans = [[(start, start + 160) for start in range(0, count * 160, 160)] for count in (3, 2, 1, 0)]
-    asr = Mock()
-    asr._get_sample_rate.return_value = rate
+    asr = Mock(model_info=AsrModelInfo())
     asr.recognize_batch.side_effect = lambda rows, _lengths: (TimestampedResult(str(int(row[0] * 4))) for row in rows)
     resampler = Mock(
         side_effect=lambda audio, lengths, rate: (
@@ -129,7 +134,7 @@ def test_recognize_batches_segments_across_recordings(use_vad: bool, tmp_path: P
     )
     adapter = TextResultsAsrAdapter(asr, resampler)
 
-    backend = Mock(supported_sample_rates=(rate,))
+    backend = Mock(model_info=VadModelInfo())
     if use_vad:
         segment_chunks_mock.side_effect = lambda chunks, _rate, **_kwargs: (
             DetectedSpan(index, start, end)
@@ -165,8 +170,7 @@ def test_recognize_batches_segments_across_recordings(use_vad: bool, tmp_path: P
 
 
 def test_external_segments_validate_batch() -> None:
-    asr = Mock()
-    asr._get_sample_rate.return_value = 16000
+    asr = Mock(model_info=AsrModelInfo())
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths))
     adapter = TextResultsAsrAdapter(asr, resampler)
     audio = np.zeros(1600, dtype=np.float32)
@@ -240,7 +244,7 @@ def test_process_reuses_batched_probabilities_for_segmentation() -> None:
         for start, frame in stream.windows(step, step):
             yield ProbabilityChunk(start, step, frame[:, :1])
 
-    backend = Mock(supported_sample_rates=(16_000,))
+    backend = Mock(model_info=VadModelInfo())
     backend.iter_probabilities.side_effect = predict
     vad = VadAdapter(backend, Mock())
     recordings: list[str | Path | npt.NDArray[np.float32]] = [
@@ -264,7 +268,7 @@ def test_process_reuses_batched_probabilities_for_segmentation() -> None:
 
 
 def test_segment_resampling_and_channel(segment_chunks_mock: Mock) -> None:
-    backend = Mock(supported_sample_rates=(16_000,))
+    backend = Mock(model_info=VadModelInfo())
     segment_chunks_mock.side_effect = lambda *_args, **_kwargs: iter([DetectedSpan(0, 0, 40)])
     resampler = Mock(side_effect=lambda audio, lengths, _rate: (audio[:, ::3], lengths // 3))
     factory = Mock(return_value=resampler)
@@ -281,15 +285,14 @@ def test_segment_resampling_and_channel(segment_chunks_mock: Mock) -> None:
 
 
 def test_interleaved_vad_spans(segment_chunks_mock: Mock) -> None:
-    backend = Mock(supported_sample_rates=(16_000,))
+    backend = Mock(model_info=VadModelInfo())
     events = [DetectedSpan(2, 0, 160), DetectedSpan(0, 160, 320), DetectedSpan(2, 320, 480)]
     segment_chunks_mock.side_effect = lambda *_args, **_kwargs: iter(events)
     vad = VadAdapter(backend, Mock())
     audio: list[str | Path | npt.NDArray[np.float32]] = [np.full(480, i, dtype=np.float32) for i in range(3)]
     assert list(vad.segment(audio, batch_size=None)) == [(2, (0, 0.01)), (0, (0.01, 0.02)), (2, (0.02, 0.03))]
 
-    asr = Mock()
-    asr._get_sample_rate.return_value = 16_000
+    asr = Mock(model_info=AsrModelInfo())
     asr.recognize_batch.side_effect = lambda rows, _lengths: (TimestampedResult(str(int(row[0]))) for row in rows)
     adapter = TextResultsAsrAdapter(asr, Mock(side_effect=lambda rows, lengths, _rate: (rows, lengths)))
     pipeline = adapter.with_vad(vad)
@@ -306,7 +309,7 @@ def test_interleaved_vad_spans(segment_chunks_mock: Mock) -> None:
 def test_segment_mixed_rates_and_batch_size(tmp_path: Path, segment_chunks_mock: Mock) -> None:
     file = tmp_path / "8k.wav"
     sf.write(file, np.ones(80, dtype=np.float32) / 2, 8_000)
-    backend = Mock(supported_sample_rates=(16_000, 8_000))
+    backend = Mock(model_info=VadModelInfo(supported_sample_rates=(16_000, 8_000)))
     segment_chunks_mock.side_effect = lambda chunks, _rate, **_kwargs: (
         DetectedSpan(index, 0, length) for index, (row, length) in enumerate(zip(*next(chunks), strict=True)) if row[0]
     )
@@ -330,10 +333,9 @@ def test_segment_mixed_rates_and_batch_size(tmp_path: Path, segment_chunks_mock:
 
 
 def test_per_call_vad_options(segment_chunks_mock: Mock) -> None:
-    backend = Mock(supported_sample_rates=(16_000,))
+    backend = Mock(model_info=VadModelInfo())
     segment_chunks_mock.side_effect = lambda *_args, **kw: iter([DetectedSpan(0, 0, round(kw["threshold"] * 100))])
-    asr = Mock()
-    asr._get_sample_rate.return_value = 16_000
+    asr = Mock(model_info=AsrModelInfo())
     asr.recognize_batch.side_effect = lambda *_args, **_kw: iter([TimestampedResult("a")])
     model = TextResultsAsrAdapter(asr, Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths)))
     pipeline = model.with_vad(VadAdapter(backend, Mock()), threshold=0.5, min_silence_duration_ms=200)
@@ -351,12 +353,11 @@ def test_per_call_vad_options(segment_chunks_mock: Mock) -> None:
 
 
 def test_per_call_batch_sizes(segment_chunks_mock: Mock) -> None:
-    backend = Mock(supported_sample_rates=(16_000,))
+    backend = Mock(model_info=VadModelInfo())
     segment_chunks_mock.side_effect = lambda chunks, _rate, **_kwargs: (
         DetectedSpan(index, 0, 160) for index in range(len(next(chunks).waveforms))
     )
-    asr = Mock()
-    asr._get_sample_rate.return_value = 16_000
+    asr = Mock(model_info=AsrModelInfo())
     asr.recognize_batch.side_effect = lambda rows, _lengths: (TimestampedResult("a") for _ in rows)
     model = TextResultsAsrAdapter(asr, Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths)))
     pipeline = model.with_vad(VadAdapter(backend, Mock()))

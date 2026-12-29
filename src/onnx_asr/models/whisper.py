@@ -6,13 +6,13 @@ import json
 import re
 from abc import abstractmethod
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import AsrConfig, BaseAsr, TimestampedResult
+from onnx_asr.asr import AsrConfig, AsrModelInfo, BaseAsr, TimestampedResult
 from onnx_asr.models.whisper_alignment import align_tokens
 from onnx_asr.onnx import (
     OnnxSessionOptions,
@@ -23,6 +23,7 @@ from onnx_asr.onnx import (
     get_onnx_device,
 )
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import (
     LanguageNotSupportedError,
     decode_byte_vocab,
@@ -52,26 +53,29 @@ class _WhisperConfig(AsrConfig, total=False):
 
 
 class _Whisper(BaseAsr):
+    default_model_info = AsrModelInfo(max_audio_samples=480_000)
     config: _WhisperConfig
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
 
-        with model_files["vocab"].open("rt", encoding="utf-8") as f:
+        with model_files.paths["vocab"].open("rt", encoding="utf-8") as f:
             self._tokens: dict[str, int] = json.load(f)
 
-        with model_files["added_tokens"].open("rt", encoding="utf-8") as f:
+        with model_files.paths["added_tokens"].open("rt", encoding="utf-8") as f:
             self._tokens |= json.load(f)
 
         self._language_tokens = {
             token[2:-2]: id for token, id in self._tokens.items() if re.fullmatch(r"<\|[a-z]{2,3}\|>", token)
         }
+        if not self.model_info.supported_languages and self._language_tokens:
+            self.model_info = replace(self.model_info, supported_languages=tuple(sorted(self._language_tokens)))
         self._language_token_ids = np.array(sorted(self._language_tokens.values()), dtype=np.int64)
         self._language_codes = {token_id: code for code, token_id in self._language_tokens.items()}
         self._vocab = decode_byte_vocab((i, token) for token, i in self._tokens.items() if not token.startswith("<|"))
@@ -107,13 +111,6 @@ class _Whisper(BaseAsr):
         /,
         **kwargs: object | None,
     ) -> _DecodedBatch: ...
-
-    @property
-    def _max_audio_samples(self) -> int:
-        return 30 * self._get_sample_rate()
-
-    def _get_supported_languages(self) -> tuple[str, ...] | None:
-        return super()._get_supported_languages() or tuple(sorted(self._language_tokens)) or None
 
     @abstractmethod
     def _detect_language(self, input_features: OrtValue, tokens: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]: ...
@@ -166,13 +163,13 @@ class WhisperOrt(_Whisper):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._model = create_onnx_session(model_files["model"], onnx_options)
+        self._model = create_onnx_session(model_files.paths["model"], onnx_options)
         self._language_mask = None
         self._vocab_mask = None
         self._begin_suppress_mask = None
@@ -232,14 +229,14 @@ class WhisperHf(_Whisper):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
-        self._decoder = create_onnx_session(model_files["decoder"], self.decoder_config)
+        self._encoder = create_onnx_session(model_files.paths["encoder"], onnx_options)
+        self._decoder = create_onnx_session(model_files.paths["decoder"], self.decoder_config)
         self._device_type, self._device_id = get_onnx_device(self._decoder)
 
         # CrisperWhisper 2.0 uses a complete pair of five-token prefixes.
@@ -249,7 +246,7 @@ class WhisperHf(_Whisper):
             self._verbatim_prefix = self._intended_prefix = None
 
         generation_config = self.config
-        if (generation_file := model_files.get("generation_config")) is not None:
+        if (generation_file := model_files.paths.get("generation_config")) is not None:
             with generation_file.open("rt", encoding="utf-8") as f:
                 generation_config = json.load(f)
         self._suppress_tokens = np.asarray(generation_config.get("suppress_tokens") or [], dtype=np.int64)

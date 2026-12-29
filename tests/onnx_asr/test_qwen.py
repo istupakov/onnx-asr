@@ -9,6 +9,7 @@ from onnxruntime import OrtValue
 
 from onnx_asr.models.qwen import Qwen3Asr
 from onnx_asr.onnx import create_onnx_session
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import AudioTooLongError, LanguageNotSupportedError
 
 
@@ -23,10 +24,10 @@ def sessions() -> tuple[Mock, Mock]:
 
 
 @pytest.fixture
-def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sessions: tuple[Mock, Mock]) -> dict[str, Path]:
+def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sessions: tuple[Mock, Mock]) -> ModelFiles:
     monkeypatch.setattr("onnx_asr.models.qwen.create_onnx_session", Mock(side_effect=sessions))
     monkeypatch.setattr("onnx_asr.models.qwen.get_onnx_device", Mock(return_value=("cpu", 0)))
-    config = {
+    config: dict[str, object] = {
         "features_size": 128,
         "max_audio_samples": 1200 * 16_000,
         "max_sequence_length": 65536,
@@ -40,23 +41,22 @@ def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sessions: tuple[Mock,
         "asr_text_token_id": 13,
         "prompt_prefix": [14],
         "prompt_suffix": [15],
-        "language_prompts": {"yue": [0, 2, 3, 13], "en": [0, 1, 13]},
+        "language_slots": {"yue": [0, 2, 3, 13], "en": [0, 1, 13]},
     }
-    files = {name: tmp_path / name for name in ("config", "vocab", "encoder", "decoder")}
-    files["config"].write_text(json.dumps(config), encoding="utf-8")
+    files = {name: tmp_path / name for name in ("vocab", "encoder", "decoder")}
     # The last two tokens encode the separate UTF-8 bytes of é.
     vocab = ["language", "ĠEnglish", "ĠCanton", "ese", "Hi", "!", "Ã", "©"]
     files["vocab"].write_text("".join(f"{token} {i}\n" for i, token in enumerate(vocab)), encoding="utf-8")
-    return files
+    return ModelFiles(files, config)
 
 
 @pytest.fixture
-def model(files: dict[str, Path]) -> Qwen3Asr:
+def model(files: ModelFiles) -> Qwen3Asr:
     return Qwen3Asr(files, Mock(return_value=Mock(side_effect=lambda audio, lengths: (audio, lengths))), {})
 
 
 @pytest.fixture
-def aligned_model(tmp_path: Path, files: dict[str, Path]) -> Qwen3Asr:
+def aligned_model(tmp_path: Path, files: ModelFiles) -> Qwen3Asr:
     config = tmp_path / "alignment.json"
     settings = {
         "audio_start_token_id": 14,
@@ -68,7 +68,7 @@ def aligned_model(tmp_path: Path, files: dict[str, Path]) -> Qwen3Asr:
         "max_audio_samples": 6_400_000,
     }
     config.write_text(json.dumps(settings), encoding="utf-8")
-    files.update(alignment=tmp_path / "alignment-model.onnx", alignment_config=config)
+    files.paths.update(alignment=tmp_path / "alignment-model.onnx", alignment_config=config)
     return Qwen3Asr(files, Mock(return_value=Mock()), {})
 
 

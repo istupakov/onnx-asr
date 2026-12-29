@@ -1,13 +1,13 @@
 """Wespeaker SE implementation."""
 
 from collections.abc import Callable
-from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.se import SpeakerEmbedding
 from onnx_asr.utils import is_float32_array
 
@@ -17,19 +17,20 @@ class WespeakerEmbeddings(SpeakerEmbedding):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
     ):
         """Create model.
 
         Args:
-            model_files: Dict with paths to model files.
+            model_files: Resolved files and configuration.
             preprocessor_factory: Factory for preprocessor creation.
             onnx_options: Options for onnxruntime InferenceSession.
 
         """
-        self._model = create_onnx_session(model_files["model"], onnx_options)
+        self.model_info = self.get_model_info(model_files)
+        self._model = create_onnx_session(model_files.paths["model"], onnx_options)
         self._preprocessor = preprocessor_factory("kaldi_hamming")
 
     @staticmethod

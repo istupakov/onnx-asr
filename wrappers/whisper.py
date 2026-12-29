@@ -2,18 +2,19 @@
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 import torch
 from transformers import AutoModel, AutoProcessor, GenerationConfig, WhisperForConditionalGeneration
 
-from onnx_asr.asr import TimestampedResult
+from onnx_asr.asr import AsrModelInfo, TimestampedResult
 
 
 class WhisperASR:
     """Wrapper model for Whisper ASR."""
+
+    model_info = AsrModelInfo()
 
     def __init__(self, name: str, device: str = "cpu", *, fp16: bool = False, revision: str | None = None):
         """Create wrapper."""
@@ -36,10 +37,6 @@ class WhisperASR:
             self.processor = AutoProcessor.from_pretrained(name, revision=revision)  # type: ignore[no-untyped-call, unused-ignore]
             model = WhisperForConditionalGeneration.from_pretrained(name, revision=revision or "main", dtype=dtype)
         self.model = model.to(device).eval()
-
-    @staticmethod
-    def _get_sample_rate() -> Literal[8_000, 16_000]:
-        return 16_000
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
