@@ -24,14 +24,16 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Install uv
         uses: astral-sh/setup-uv@v7.6.0
+        with:
+          activate-environment: true
       - name: Install dependencies
         run: uv sync --locked --extra cpu
       - name: Check code formatting with Ruff
-        run: uv run --extra cpu ruff format --diff
+        run: ruff format --diff
       - name: Check code with Ruff
-        run: uv run --extra cpu ruff check --output-format=github
+        run: ruff check --output-format=github
       - name: Check types with MyPy
-        run: uv run --extra cpu mypy .
+        run: mypy .
       - name: Check Jupyter outputs
         run: find . -name '*.ipynb' -exec uv run nbstripout --verify {} +
 
@@ -72,6 +74,8 @@ jobs:
         run: |
           uv export --locked --only-group build --no-emit-project --format requirements.txt -o build-constraints.txt
           uv build -b build-constraints.txt --require-hashes
+      - name: Test minimal installation
+        run: uvx --from ./dist/*.whl onnx-asr --version
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: wheels

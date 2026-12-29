@@ -64,18 +64,14 @@ dev = [
     { include-group = "jupyter" },
     { include-group = "test" },
 ]
-docs = [
-    "mkdocstrings-python>=2.0.11",
-    "ruff>=0.17.8",
-    "zensical>=0.1.7",
-]
+docs = ["mkdocstrings-python>=2.0.12", "ruff>=0.17.8", "zensical>=0.1.8"]
 jupyter = ["ipykernel>=7.4.0", "ipywidgets>=8.1.9", "nbstripout>=0.9.2"]
 test = ["pytest>=9.2.0", "pytest-cov>=7.1.0", "soundfile>=0.14.0"]
 test-all = [
     "kaldi-native-fbank>=1.24.0",
     "nemo-toolkit[asr]>=3.1.0",
-    "onnx>=1.23.2",
-    "torch>=2.15.0,<2.16",  # NeMo 3.1 still uses torch.jit.script.
+    "onnx>=1.24.0",
+    "torch>=2.15.0,<2.16",        # NeMo 3.1 still uses torch.jit.script.
     "torchaudio>=2.11.1",
     "transformers>=5.27.1",
     { include-group = "build" },
@@ -125,8 +121,16 @@ implicit_reexport = true
 
 [[tool.mypy.overrides]]
 module = [
-    "fireredvad.*", "gigaam.*", "kaldi_native_fbank.*", "nemo.*", "sherpa_onnx.*",
-    "soundfile.*", "tone.*", "torch.*", "torchaudio.*", "transformers.*",
+    "fireredvad.*",
+    "gigaam.*",
+    "kaldi_native_fbank.*",
+    "nemo.*",
+    "sherpa_onnx.*",
+    "soundfile.*",
+    "tone.*",
+    "torch.*",
+    "torchaudio.*",
+    "transformers.*",
 ]
 ignore_missing_imports = true
 

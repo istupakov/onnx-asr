@@ -27,7 +27,7 @@
         {
             "label": "uv: mypy",
             "type": "shell",
-            "command": "uv run mypy .",
+            "command": "uv run --exact --extra cpu mypy .",
             "problemMatcher": [],
             "detail": "Check types with mypy"
         },
