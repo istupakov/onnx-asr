@@ -25,7 +25,7 @@ def session_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
         encoding="utf-8",
     )
     factory = Mock()
-    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", factory)
+    monkeypatch.setattr("onnxruntime.InferenceSession", factory)
     return factory
 
 

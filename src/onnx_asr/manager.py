@@ -3,9 +3,6 @@
 import warnings
 from typing import Literal
 
-import onnxruntime as rt
-from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]
-
 from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter, VadAdapter
 from onnx_asr.asr import Asr
 from onnx_asr.model_specs import AsrTypes, VadTypes
@@ -78,6 +75,14 @@ class Manager:
                 default session settings, excluding TensorRT providers.
 
         """
+        try:
+            import onnxruntime  # noqa: F401, PLC0415
+        except ModuleNotFoundError as exc:
+            if exc.name != "onnxruntime":
+                raise
+            msg = "Install 'onnx-asr[cpu]' or a compatible build of ONNX Runtime to run inference."
+            raise ModuleNotFoundError(msg, name=exc.name) from exc
+
         self.default_onnx_config: OnnxSessionOptions = onnx_config.copy() if onnx_config is not None else {}
         sess_options = self.default_onnx_config.get("sess_options")
         has_providers = getattr(sess_options, "has_providers", None)
@@ -170,7 +175,9 @@ class Manager:
         return SeAdapter(se, self._create_resampler(se._get_sample_rate()))
 
     @staticmethod
-    def _add_onnxruntime_load_note(exc: OnnxRuntimeFail, *, from_hf_cache: bool) -> None:
+    def _add_onnxruntime_load_note(exc: Exception, *, from_hf_cache: bool) -> None:
+        import onnxruntime as rt  # noqa: PLC0415
+
         message = str(exc)
         version = rt.__version__
         if from_hf_cache and "External data path validation failed" in message and "escapes" in message:
@@ -203,6 +210,8 @@ class Manager:
             decoder_config: ONNX Runtime session options for decoding. Defaults to the model settings.
 
         """
+        from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]  # noqa: PLC0415
+
         if config is None:
             config = update_onnx_providers(
                 self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()

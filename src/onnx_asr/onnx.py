@@ -1,11 +1,15 @@
 """Helpers for ONNX."""
 
+from __future__ import annotations
+
 from collections.abc import Callable, Sequence
 from inspect import signature
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeAlias, TypedDict
 
-import onnxruntime as rt
+if TYPE_CHECKING:
+    import numpy.typing as npt
+    import onnxruntime as rt
 
 Provider: TypeAlias = Literal[
     "CPUExecutionProvider",
@@ -195,6 +199,8 @@ def create_onnx_session(
     waveform_samples: tuple[int, int] | None = None,
 ) -> rt.InferenceSession:
     """Create a session using only ONNX Runtime options and graph-specific shapes."""
+    import onnxruntime as rt  # noqa: PLC0415
+
     options = onnx_options.copy()
     profile = options.pop("tensorrt_profile", None)
     if transform_shapes is not None:
@@ -202,6 +208,13 @@ def create_onnx_session(
             options, transform_shapes, profile=profile, waveform_samples=waveform_samples
         )
     return rt.InferenceSession(model, **options)
+
+
+def create_ort_value(array: npt.NDArray[Any], device_type: str = "cpu", device_id: int = 0) -> rt.OrtValue:
+    """Create an ONNX Runtime value from a NumPy array on the selected device."""
+    import onnxruntime as rt  # noqa: PLC0415
+
+    return rt.OrtValue.ortvalue_from_numpy(array, device_type, device_id)
 
 
 def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:

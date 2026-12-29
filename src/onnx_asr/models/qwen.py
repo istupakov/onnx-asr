@@ -1,19 +1,24 @@
 """Qwen3-ASR transcription with a cached autoregressive decoder."""
 
+from __future__ import annotations
+
 import json
 from collections.abc import Callable, Iterator
 from functools import cached_property
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-from onnxruntime import OrtValue
 
 from onnx_asr.asr import AsrConfig, BaseAsr, TimestampedResult
 from onnx_asr.models.qwen_alignment import QwenAlignment, QwenAlignmentConfig
-from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session, get_onnx_device
+from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session, create_ort_value, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import AudioTooLongError, LanguageNotSupportedError, decode_byte_vocab, decode_utf8, read_vocab
+
+if TYPE_CHECKING:
+    from onnxruntime import OrtValue
 
 
 class _QwenConfig(AsrConfig):
@@ -145,7 +150,7 @@ class Qwen3Asr(BaseAsr):
 
         embeds, lengths = binding.get_outputs()
         if self._embed_device != self._device:
-            embeds = OrtValue.ortvalue_from_numpy(embeds.numpy(), *self._device)
+            embeds = create_ort_value(embeds.numpy(), *self._device)
         return embeds, lengths.numpy()
 
     def _get_prompt(
@@ -174,7 +179,7 @@ class Qwen3Asr(BaseAsr):
 
     def _create_state(self, batch_size: int) -> list[OrtValue]:
         shape = (batch_size, self._kv_heads, 0, self._head_dim)
-        empty = OrtValue.ortvalue_from_numpy(np.empty(shape, dtype=self._cache_dtype), *self._device)
+        empty = create_ort_value(np.empty(shape, dtype=self._cache_dtype), *self._device)
         return [empty] * len(self._cache_names)
 
     def _decode(
@@ -227,7 +232,7 @@ class Qwen3Asr(BaseAsr):
 
         # Cached steps have no audio tokens, but Gather still needs one valid slot.
         dummy = np.zeros((batch, 1, embeds.shape()[-1]), dtype=self._cache_dtype)
-        text_embeds = OrtValue.ortvalue_from_numpy(dummy, *self._device)
+        text_embeds = create_ort_value(dummy, *self._device)
         text_indices = np.full((batch, 1), -1, dtype=np.int64)
         ones = np.ones((batch, 1), dtype=bool)
 

@@ -1,15 +1,17 @@
 """NeMo model implementations."""
 
+from __future__ import annotations
+
 import re
 import unicodedata
 from collections.abc import Callable, Iterator
 from functools import cached_property
 from math import ceil
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-from onnxruntime import OrtValue
 
 from onnx_asr.asr import (
     AsrConfig,
@@ -20,9 +22,12 @@ from onnx_asr.asr import (
     _concat_batch,
 )
 from onnx_asr.models.ctc_alignment import align_tokens
-from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session, get_onnx_device
+from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session, create_ort_value, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
+
+if TYPE_CHECKING:
+    from onnxruntime import OrtValue
 
 
 class _NemoConfig(AsrConfig, total=False):
@@ -284,7 +289,7 @@ class _ConformerAED(_NemoConformer):
         """Yield batch index, token ID and log probability for each active sequence until EOS."""
         batch_size = encoder_embeddings.shape()[0]
         input_ids = np.tile(np.asarray(prompt, dtype=np.int64), (batch_size, 1))
-        decoder_mems = OrtValue.ortvalue_from_numpy(
+        decoder_mems = create_ort_value(
             np.empty((self._cache_slots, batch_size, 0, self._kv_size), dtype=self._cache_dtype)
         )
         finished = np.zeros(batch_size, dtype=bool)
