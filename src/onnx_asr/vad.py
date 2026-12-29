@@ -81,12 +81,16 @@ class AudioStream(Iterator[AudioChunk]):
         start = filled = last_end = 0
         for audio, lengths in self:
             width = int(lengths.max())
+            common = width if len(lengths) == 1 else int(lengths.min())
             position = 0
             while position < width:
                 size = min(window_size - filled, width - position)
-                for row, length in enumerate(np.clip(lengths - position, 0, size)):
-                    buffer[row, filled : filled + length] = audio[row, position : position + length]
-                    buffer[row, filled + length : filled + size] = 0
+                if position + size <= common:
+                    buffer[:, filled : filled + size] = audio[:, position : position + size]
+                else:
+                    for row, length in enumerate(np.clip(lengths - position, 0, size)):
+                        buffer[row, filled : filled + length] = audio[row, position : position + length]
+                        buffer[row, filled + length : filled + size] = 0
                 filled += size
                 position += size
                 if filled == window_size:
