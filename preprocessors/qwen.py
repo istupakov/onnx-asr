@@ -54,7 +54,7 @@ def create_preprocessor(*, conv: bool = False) -> OnnxFunction[..., Any]:
             weights = stft_conv_weights(window, coefficients, 0.0, remove_dc_offset=False)
             spectrogram = conv_power_spectrogram(waveforms, weights)
         else:
-            image = op.STFT(waveforms, hop_length, op.HannWindow(n_fft))
+            image = op.STFT(op.Unsqueeze(waveforms, axes=[-1]), hop_length, op.HannWindow(n_fft))
             spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
 
         features_lens = lengths / hop_length

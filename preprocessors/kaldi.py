@@ -96,7 +96,7 @@ def create_preprocessor(
             emphasized = waveforms - preemphasis_coefficient * op.Pad(waveforms, pads=[0, 1, 0, -1], mode="edge")
             emphasized = op.Pad(emphasized, pads=op.Constant(value=[0, 0, 0, n_fft - win_length]))
             padded_window = op.Pad(window, pads=op.Constant(value=[0, n_fft - win_length]))
-            image = op.STFT(emphasized, hop_length, padded_window)
+            image = op.STFT(op.Unsqueeze(emphasized, axes=[-1]), hop_length, padded_window)
             # Correct in complex space, before power, mel filtering and logarithms.
             if remove_dc_offset:
                 image = image - op.Unsqueeze((1.0 - preemphasis_coefficient) * means, axes=[-1]) * spectrum

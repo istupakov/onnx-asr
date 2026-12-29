@@ -55,7 +55,7 @@ def create_preprocessor(version: Literal["v2", "v4"], *, conv: bool = False) -> 
             spectrogram = conv_power_spectrogram(waveforms, weights)
         else:
             hann_window = op.HannWindow(window_length)
-            image = op.STFT(waveforms, hop_length, hann_window)
+            image = op.STFT(op.Unsqueeze(waveforms, axes=[-1]), hop_length, hann_window)
             spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
         mel_spectrogram = op.MatMul(spectrogram, filters)
         log_mel_spectrogram = op.Log(op.Clip(mel_spectrogram, clamp_min, clamp_max))

@@ -60,7 +60,7 @@ def create_preprocessor(
                 op.HannWindow(window_length, periodic=0),
                 pads=op.Constant(value=[window_pad, window_pad]),
             )
-            image = op.STFT(waveforms, hop_length, hann_window)
+            image = op.STFT(op.Unsqueeze(waveforms, axes=[-1]), hop_length, hann_window)
             spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
         mel_spectrogram = op.MatMul(spectrogram, filters)
         log_mel_spectrogram = op.Log(mel_spectrogram + log_zero_guard_value)

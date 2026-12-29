@@ -50,7 +50,7 @@ def create_preprocessor(n_mels: Literal[80, 128], *, conv: bool = False) -> Onnx
             spectrogram = conv_power_spectrogram(waveforms, weights)[:, :-1]
         else:
             hann_window = op.HannWindow(win_length)
-            image = op.STFT(waveforms, hop_length, hann_window)[:, :-1]
+            image = op.STFT(op.Unsqueeze(waveforms, axes=[-1]), hop_length, hann_window)[:, :-1]
             spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
         mel_spectrogram = op.MatMul(spectrogram, filters)
         log_mel_spectrogram = op.Log(op.Clip(mel_spectrogram, clamp_min)) / ln10
