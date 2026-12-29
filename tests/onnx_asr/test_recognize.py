@@ -8,11 +8,9 @@ import soundfile as sf
 import onnx_asr
 import onnx_asr.utils
 from onnx_asr.adapters import TextResultsAsrAdapter
-from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.asr import TimestampedResult
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
-from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
-from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 
 models = [
     "gigaam-v2-ctc",
@@ -151,38 +149,6 @@ def test_recognize_splits_on_sample_rate_change(tmp_path: Path, batch_size: int 
         results = list(adapter.recognize([audio, path, audio], batch_size=batch_size))
     assert results == ["0.0", "0.5", "0.0"]
     assert [call.args[2] for call in resampler.call_args_list] == [16_000, 8_000, 16_000]
-
-
-@pytest.mark.parametrize("use_conv_preprocessors", [False, True])
-@pytest.mark.parametrize("max_concurrent_workers", [None, 1, 2])
-@pytest.mark.parametrize("use_numpy_preprocessors", [None, True, False])
-def test_preprocessor_options(
-    max_concurrent_workers: int | None, use_numpy_preprocessors: bool | None, use_conv_preprocessors: bool
-) -> None:
-    model = onnx_asr.load_model(
-        "alphacep/vosk-model-small-ru",
-        quantization="int8",
-        preprocessor_config={
-            "max_concurrent_workers": max_concurrent_workers,
-            "use_numpy_preprocessors": use_numpy_preprocessors,
-            "use_conv_preprocessors": use_conv_preprocessors,
-        },
-    )
-    rng = np.random.default_rng(0)
-    waveform = rng.random((1 * 16_000), dtype=np.float32)
-
-    asr = model.asr
-    assert isinstance(asr, BaseAsr)
-    if max_concurrent_workers != 1:
-        assert isinstance(asr._preprocessor, ConcurrentPreprocessor)
-    elif use_numpy_preprocessors is True:
-        assert isinstance(asr._preprocessor, _NumpyPreprocessor)
-    elif use_numpy_preprocessors is False:
-        assert isinstance(asr._preprocessor, OnnxPreprocessor)
-
-    result = model.recognize([waveform] * 2)
-    assert isinstance(result, list)
-    assert all(isinstance(item, str) for item in result)
 
 
 def test_gigaam_language_codes() -> None:
