@@ -89,7 +89,7 @@ Supported VAD models include Silero, GigaAM VAD, NeMo MarbleNet, FireRed VAD, TE
 
 ## Community Models
 
-The Hugging Face community publishes additional onnx-asr-compatible language fine-tunes, model families, and optimized exports, including integrations from model authors. See the [curated community models](https://istupakov.github.io/onnx-asr/community-models/) or [browse all models tagged `onnx-asr`](https://huggingface.co/models?other=onnx-asr&sort=trending). Community models are maintained by their publishers and may not be tested by this project.
+The Hugging Face community publishes additional onnx-asr-compatible language fine-tunes, model families, and optimized exports, including integrations from model authors. See the [curated community models](https://istupakov.github.io/onnx-asr/community-models/) or [browse models for the `onnx-asr` library](https://huggingface.co/models?library=onnx-asr&sort=trending). Community models are maintained by their publishers and may not be tested by this project.
 
 ## Benchmarks
 
