@@ -1,8 +1,7 @@
 """Kaldi model implementations."""
 
 from collections.abc import Callable
-from functools import cached_property
-from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
 import numpy.typing as npt
@@ -10,6 +9,7 @@ import numpy.typing as npt
 from onnx_asr.asr import AsrConfig, _AsrWithTransducerDecoding, _concat_batch
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array, is_int64_array
 
 _STATE_TYPE = dict[tuple[int, ...], npt.NDArray[np.float32]]
@@ -30,15 +30,24 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
-        self._decoder = create_onnx_session(model_files["decoder"], self.decoder_config)
-        self._joiner = create_onnx_session(model_files["joiner"], self.decoder_config)
+        self._encoder = create_onnx_session(
+            model_files.paths["encoder"], onnx_options, transform_shapes=self._encoder_shapes
+        )
+        self._decoder = create_onnx_session(model_files.paths["decoder"], self.decoder_config)
+        self._joiner = create_onnx_session(model_files.paths["joiner"], self.decoder_config)
+
+        # Vosk Small RU 0.52 has a fixed positional table for up to 2008 input frames.
+        if (
+            self.model_info.max_audio_samples is None
+            and self._encoder.get_modelmeta().custom_metadata_map.get("model_type") == "zipformer"
+        ):
+            self.model_info = replace(self.model_info, max_audio_samples=321_359)
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
@@ -48,15 +57,6 @@ class KaldiTransducer(_AsrWithTransducerDecoding[_STATE_TYPE]):
     def _preprocessor_name(self) -> str:
         assert self.config.get("features_size", 80) == 80
         return "kaldi_vosk"
-
-    @cached_property
-    def _max_audio_samples(self) -> int | None:
-        if (limit := super()._max_audio_samples) is not None:
-            return limit
-
-        # Vosk Small RU 0.52 has a fixed positional table for up to 2008 input frames.
-        metadata = self._encoder.get_modelmeta().custom_metadata_map
-        return 321_359 if metadata.get("model_type") == "zipformer" else None
 
     @property
     def _subsampling_factor(self) -> int:

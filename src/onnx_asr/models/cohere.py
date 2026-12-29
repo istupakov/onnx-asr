@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Iterator
 from functools import cached_property
-from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
@@ -12,6 +11,7 @@ from onnx_asr.models.cohere_alignment import CohereAlignment
 from onnx_asr.models.nemo import _ConformerAED, _NemoConfig
 from onnx_asr.onnx import OnnxSessionOptions
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import LanguageNotSupportedError, decode_utf8
 
 
@@ -26,21 +26,18 @@ class CohereTranscribe(_ConformerAED):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         """Initialize the transcriber and defer loading the alignment tables."""
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._alignment_path = model_files["alignment"]
+        self._alignment_path = model_files.paths["alignment"]
 
     @cached_property
     def _alignment(self) -> CohereAlignment:
         return CohereAlignment(self._alignment_path, self._subsampling_factor)
-
-    def _get_supported_languages(self) -> tuple[str, ...]:
-        return tuple(sorted(self.config["language_slots"]))
 
     @cached_property
     def _pieces(self) -> dict[int, bytes]:

@@ -3,7 +3,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, assert_type, get_args
 from unittest.mock import Mock
 
 import huggingface_hub
@@ -11,7 +11,7 @@ import pytest
 from huggingface_hub.errors import LocalEntryNotFoundError
 from huggingface_hub.utils._paths import filter_repo_objects
 
-from onnx_asr.asr import Asr, BaseAsr
+from onnx_asr.asr import Asr, AsrModelInfo, BaseAsr
 from onnx_asr.loader import load_model, load_vad
 from onnx_asr.model_specs import (
     _ASR_MODELS,
@@ -30,7 +30,8 @@ from onnx_asr.models.nemo import NemoConformerAED, NemoConformerTdt
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.models.whisper import WhisperHf
-from onnx_asr.resolver import ModelSpec, OptionalFile, Resolver
+from onnx_asr.resolver import ModelFiles, ModelSpec, OptionalFile, Resolver
+from onnx_asr.se import SeModelInfo
 from onnx_asr.utils import (
     InvalidModelTypeInConfigError,
     ModelFileNotFoundError,
@@ -39,6 +40,7 @@ from onnx_asr.utils import (
     MoreThanOneModelFileFoundError,
     NoModelNameOrPathSpecifiedError,
 )
+from onnx_asr.vad import VadModelInfo
 
 NEMO_FILES = {
     "encoder": "encoder-model.int8.onnx",
@@ -52,7 +54,7 @@ def write_files(root: Path, files: dict[str, str]) -> dict[str, Path]:
     for key, filename in files.items():
         path = root / filename
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("test")
+        path.write_text("{}" if path.name == "config.json" else "test")
         paths[key] = path
     return paths
 
@@ -143,11 +145,11 @@ def test_repository_defaults_and_overrides(tmp_path: Path, monkeypatch: pytest.M
     resolver = Resolver.from_model(model, {model: spec})
     assert resolver.revision == "release"
     files = resolver.resolve_model()
-    assert files == {key: tmp_path / filename for key, filename in export.items()}
+    assert files.paths == {key: tmp_path / filename for key, filename in export.items()}
 
     destination = tmp_path / "download"
     downloaded = create_asr_resolver(model, local_dir=destination).resolve_model()
-    assert downloaded == {key: destination / filename for key, filename in export.items()}
+    assert downloaded.paths == {key: destination / filename for key, filename in export.items()}
     reopened = create_asr_resolver(model, local_dir=destination)
     assert reopened.offline
     assert reopened.resolve_model() == downloaded
@@ -307,8 +309,10 @@ def test_config_selects_complete_export(tmp_path: Path, directory: str) -> None:
     resolver = create_asr_resolver("example/model", local_dir=model_dir, revision="release")
     assert resolver.offline
     assert resolver.model_type is NemoConformerTdt
-    assert resolver.resolve_config() == config_path
-    assert resolver.resolve_model(quantization="int8") == expected | {"config": config_path}
+    assert resolver.resolve_config() == {"model_type": "nemo-conformer-tdt"}
+    resolved = resolver.resolve_model(quantization="int8")
+    assert resolved.paths == expected | {"config": config_path}
+    assert resolved.config == {"model_type": "nemo-conformer-tdt"}
 
 
 @pytest.mark.parametrize(
@@ -335,7 +339,7 @@ def test_kaldi_file_layout(
         },
     )
     resolver = create_asr_resolver(model, local_dir=tmp_path / subfolder)
-    assert resolver.resolve_model(quantization=quantization) == expected
+    assert resolver.resolve_model(quantization=quantization).paths == expected
 
 
 @pytest.mark.parametrize("subfolder", ["", "export"])
@@ -356,7 +360,7 @@ def test_whisper_file_layout(tmp_path: Path, subfolder: str, has_generation_conf
         expected["generation_config"] = tmp_path / subfolder / "generation_config.json"
         expected["generation_config"].write_text("{}", encoding="utf-8")
     resolver = create_asr_resolver("onnx-community/whisper-tiny", local_dir=tmp_path / subfolder)
-    assert resolver.resolve_model(quantization="int8") == expected
+    assert resolver.resolve_model(quantization="int8").paths == expected
 
 
 @pytest.mark.parametrize("subfolder", ["", "export"])
@@ -364,7 +368,7 @@ def test_pyannote_file_layout(tmp_path: Path, subfolder: str) -> None:
     expected = write_files(tmp_path / subfolder, {"model": "onnx/model.int8.onnx", "config": "config.json"})
     expected["config"].write_text('{"model_type": "pyannote"}')
     resolver = create_vad_resolver("onnx-community/pyannote-segmentation-3.0", local_dir=tmp_path / subfolder)
-    assert resolver.resolve_model(quantization="int8") == expected
+    assert resolver.resolve_model(quantization="int8").paths == expected
 
 
 @pytest.mark.parametrize("subfolder", ["", "export"])
@@ -372,7 +376,136 @@ def test_custom_model_without_config(tmp_path: Path, subfolder: str) -> None:
     spec = ModelSpec(object, lambda _quantization: {"model": "model.onnx"})
     expected = write_files(tmp_path / subfolder, {"model": "model.onnx"})
     resolver = Resolver(spec, local_dir=tmp_path / subfolder)
-    assert resolver.resolve_model() == expected
+    resolved = resolver.resolve_model()
+    assert resolved.paths == expected
+    assert resolved.metadata == resolved.config == {}
+
+
+def test_resolved_model_files(tmp_path: Path) -> None:
+    config = tmp_path / "config.json"
+    config.write_text('{"model_type": "nemo-conformer-ctc"}', encoding="utf-8")
+    (tmp_path / "README.md").write_text("---\nlanguage: en\n---\n", encoding="utf-8")
+    write_files(tmp_path, {"model": "model.onnx", "vocab": "vocab.txt"})
+    resolver = create_asr_resolver(local_dir=tmp_path)
+    config.write_text('{"model_type": "nemo-conformer-ctc", "language_slots": {"en": 1}}', encoding="utf-8")
+    files = resolver.resolve_model()
+    assert files.config["language_slots"] == {"en": 1}
+    assert files.metadata["language"] == "en"
+    assert files.paths["config"] == config
+    assert files.paths["readme"] == tmp_path / "README.md"
+
+
+def test_model_info_without_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+    (tmp_path / "README.md").write_text("---\nlanguage: en\n---\n", encoding="utf-8")
+    (tmp_path / "config.json").write_text('{"max_audio_samples": 8000}', encoding="utf-8")
+    asr = create_asr_resolver("t-one-ctc", local_dir=tmp_path)
+    files = ModelFiles({}, asr.resolve_config(), asr.resolve_metadata())
+    info = assert_type(asr.model_type.get_model_info(files), AsrModelInfo)
+    assert info == AsrModelInfo(sample_rate=8000, max_audio_samples=8000)
+    assert info.max_audio_duration_s == 1
+    vad = create_vad_resolver("silero", local_dir=tmp_path)
+    assert assert_type(vad.model_type.get_model_info(ModelFiles({})), VadModelInfo).supported_sample_rates == (
+        16000,
+        8000,
+    )
+    se = create_se_resolver(local_dir=tmp_path)
+    assert assert_type(se.model_type.get_model_info(ModelFiles({})), SeModelInfo).sample_rate == 16000
+
+
+def test_missing_optional_metadata(tmp_path: Path) -> None:
+    resolver = create_asr_resolver("whisper", local_dir=tmp_path)
+    assert resolver.resolve_config() == {}
+    with pytest.raises(ModelFileNotFoundError):
+        resolver.resolve_config(required=True)
+    assert resolver.resolve_metadata() == {}
+
+
+@pytest.mark.parametrize("metadata", ["language: [", "language: ru\ntags: 1"])
+def test_invalid_metadata(tmp_path: Path, metadata: str) -> None:
+    (tmp_path / "README.md").write_text(f"---\n{metadata}\n---\n", encoding="utf-8")
+    (tmp_path / "model.onnx").touch()
+    resolver = Resolver(ModelSpec(WhisperHf, lambda _: {"model": "model.onnx"}), local_dir=tmp_path)
+    assert resolver.resolve_model().metadata == {}
+    assert resolver.resolve_metadata() == {}
+
+
+def test_metadata_resolution_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    resolver = create_asr_resolver("gigaam-v3-ctc")
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", Mock(side_effect=TypeError))
+    with pytest.raises(TypeError):
+        resolver.resolve_metadata()
+
+
+def test_local_model_info_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    download = Mock()
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    (tmp_path / "README.md").write_text("---\nlanguage: EN\nlicense: mit\n---\n", encoding="utf-8")
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    spec = ModelSpec(WhisperHf, lambda _: {"model": "model.onnx"})
+    resolver = Resolver(spec, local_dir=tmp_path, repo_id="example/model", offline=False)
+    assert resolver.resolve_config() == {}
+    metadata = resolver.resolve_metadata()
+    assert metadata["language"] == "EN"
+    assert metadata["license"] == "mit"
+    download.assert_not_called()
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_optional_files_in_partial_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline: bool) -> None:
+    requests = []
+
+    def download(_repo_id: str, **kwargs: Any) -> str:
+        if not kwargs["local_files_only"]:
+            (name,) = kwargs["allow_patterns"]
+            requests.append(name)
+            content = '{"version": 3}' if name == "config.json" else "---\nlanguage: ru\n---\n"
+            (tmp_path / name).write_text(content, encoding="utf-8")
+        return str(tmp_path)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    resolver = create_asr_resolver("gigaam-v3-ctc", offline=offline)
+    assert resolver.resolve_config() == ({} if offline else {"version": 3})
+    assert resolver.resolve_metadata().get("language") == (None if offline else "ru")
+    assert requests == ([] if offline else ["config.json", "README.md"])
+
+
+def test_model_info_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def download(repo_id: str, **kwargs: Any) -> str:
+        assert repo_id == "example/model"
+        assert kwargs["revision"] == "release"
+        assert kwargs["allow_patterns"] in (["export/config.json"], ["README.md"])
+        if kwargs["local_files_only"]:
+            msg = "cache miss"
+            raise LocalEntryNotFoundError(msg)
+        if kwargs["allow_patterns"] == ["export/config.json"]:
+            (tmp_path / "export").mkdir()
+            (tmp_path / "export/config.json").write_text('{"max_audio_samples": 32000}', encoding="utf-8")
+        else:
+            (tmp_path / "README.md").write_text("---\nlanguage: [fr, EN]\n---\n", encoding="utf-8")
+        return str(tmp_path)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    resolver = create_asr_resolver("gigaam-v3-ctc", repo_id="example/model", revision="release", subfolder="export")
+    info = resolver.model_type.get_model_info(ModelFiles({}, resolver.resolve_config(), resolver.resolve_metadata()))
+    assert info == AsrModelInfo(supported_languages=("en", "fr"), max_audio_samples=32000)
+
+
+@pytest.mark.parametrize(
+    ("model", "config", "expected"),
+    [
+        ("qwen3-asr", '{"language_slots": {"zh": [], "en": []}}', ("en", "zh")),
+        ("tinyasr", '{"language_slots": {"ru": 0, "en": 1}}', ("en", "ru")),
+        ("sensevoice", '{"language_slots": {"auto": 0, "nospeech": 1, "zh": 2}}', ("zh",)),
+        ("cohere-transcribe-2", '{"language_slots": {"fr": 1}}', ("fr",)),
+    ],
+)
+def test_model_info_config_languages(tmp_path: Path, model: str, config: str, expected: tuple[str, ...]) -> None:
+    (tmp_path / "README.md").write_text("---\nlanguage: pl\n---\n", encoding="utf-8")
+    (tmp_path / "config.json").write_text(config, encoding="utf-8")
+    resolver = create_asr_resolver(model, local_dir=tmp_path)
+    info = resolver.model_type.get_model_info(ModelFiles({}, resolver.resolve_config(), resolver.resolve_metadata()))
+    assert info.supported_languages == expected
 
 
 def test_without_onnxruntime(tmp_path: Path) -> None:
@@ -399,9 +532,10 @@ else:
 root = Path(sys.argv[1])
 asr = create_asr_resolver("gigaam-v3-ctc", local_dir=root)
 files = asr.resolve_model(quantization="int8")
-assert files["model"] == root / "v3_ctc.int8.onnx"
-assert create_vad_resolver("silero", local_dir=root).resolve_model()["model"] == root / "silero_vad.onnx"
-assert create_se_resolver(local_dir=root / "se").resolve_model()["model"] == root / "se/speaker.onnx"
+assert asr.model_type.get_model_info(files).sample_rate == 16000
+assert files.paths["model"] == root / "v3_ctc.int8.onnx"
+assert create_vad_resolver("silero", local_dir=root).resolve_model().paths["model"] == root / "silero_vad.onnx"
+assert create_se_resolver(local_dir=root / "se").resolve_model().paths["model"] == root / "se/speaker.onnx"
 """
     subprocess.run([sys.executable, "-c", code, tmp_path], check=True)  # noqa: S603
 
@@ -411,7 +545,7 @@ def test_without_huggingface_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setitem(sys.modules, "huggingface_hub", None)
     resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path)
     assert resolver.offline
-    assert resolver.resolve_model(quantization="int8") == expected
+    assert resolver.resolve_model(quantization="int8").paths == expected
 
     with pytest.raises(NoModelNameOrPathSpecifiedError):
         create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path, offline=False)
@@ -422,7 +556,7 @@ def test_without_huggingface_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     relative_path = f"./{tmp_path.name}"
     resolver = create_asr_resolver(relative_path)
     assert resolver.model_type is NemoConformerTdt
-    assert resolver.resolve_model(quantization="int8") == {
+    assert resolver.resolve_model(quantization="int8").paths == {
         key: path.relative_to(tmp_path.parent) for key, path in (expected | {"config": config_path}).items()
     }
 
@@ -452,7 +586,7 @@ def test_missing_optional_file_skips_download(tmp_path: Path, monkeypatch: pytes
     download = Mock()
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
     resolver = Resolver(spec, local_dir=tmp_path, repo_id="example/model", offline=False)
-    assert resolver.resolve_model() == expected
+    assert resolver.resolve_model().paths == expected
     download.assert_not_called()
 
 
@@ -468,7 +602,7 @@ def test_cached_model_with_optional_metadata(
     download = Mock(return_value=str(tmp_path))
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
     resolver = Resolver(spec, repo_id="example/model", subfolder="export", offline=True)
-    assert resolver.resolve_model() == expected
+    assert resolver.resolve_model().paths == expected
     download.assert_called_once()
     assert download.call_args.kwargs["local_files_only"]
     patterns = download.call_args.kwargs["allow_patterns"]
@@ -504,14 +638,15 @@ def test_file_search_ignores_directories(tmp_path: Path, pattern: str, filename:
     for name in {Path(pattern).name, filename}:
         (tmp_path / "decoy" / name).mkdir(parents=True, exist_ok=True)
     expected = write_files(tmp_path / "export", {"file": filename})
-    assert Resolver._find_file(tmp_path, pattern) == expected["file"]
+    resolver = Resolver(ModelSpec(object, lambda _: {"file": pattern}), local_dir=tmp_path)
+    assert resolver.resolve_model().paths["file"] == expected["file"]
 
 
 def test_onnx_preferred_over_ort(tmp_path: Path) -> None:
     expected = write_files(tmp_path, NEMO_FILES)
     write_files(tmp_path, {"encoder": "encoder-model.int8.ort", "decoder_joint": "decoder_joint-model.int8.ort"})
     resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path)
-    assert resolver.resolve_model(quantization="int8") == expected
+    assert resolver.resolve_model(quantization="int8").paths == expected
 
 
 def test_subfolder_ort_fallback(tmp_path: Path) -> None:
@@ -521,7 +656,7 @@ def test_subfolder_ort_fallback(tmp_path: Path) -> None:
         path.rename(path.with_suffix(".ort"))
         expected[key] = path.with_suffix(".ort")
     resolver = create_asr_resolver("nemo-conformer-tdt", local_dir=tmp_path / "export")
-    assert resolver.resolve_model(quantization="int8") == expected
+    assert resolver.resolve_model(quantization="int8").paths == expected
 
 
 # Downloads without network access.
@@ -541,16 +676,16 @@ def test_whisper_generation_config_download(
         repo_files["generation_config"] = "export/generation_config.json"
     mock_snapshot_download(tmp_path, monkeypatch, repo_files)
     resolver = create_asr_resolver("whisper", repo_id="example/model", subfolder="export")
-    assert resolver.resolve_model() == {key: tmp_path / file for key, file in repo_files.items()}
+    assert resolver.resolve_model().paths == {key: tmp_path / file for key, file in repo_files.items()}
 
 
 def test_local_readme_from_root(tmp_path: Path) -> None:
     expected = write_files(tmp_path / "export", NEMO_FILES)
     (tmp_path / "export" / "README.md").touch()
     resolver = create_asr_resolver("nemo-parakeet-tdt-0.6b-v3", local_dir=tmp_path, subfolder="export", offline=True)
-    assert resolver.resolve_model(quantization="int8") == expected
+    assert resolver.resolve_model(quantization="int8").paths == expected
     expected.update(write_files(tmp_path, {"readme": "README.md"}))
-    assert resolver.resolve_model(quantization="int8") == expected
+    assert resolver.resolve_model(quantization="int8").paths == expected
 
 
 @pytest.mark.parametrize(("cached", "offline"), [(False, False), (True, False), (True, True)])
@@ -577,7 +712,9 @@ def test_remote_revision_and_subfolder(
     resolver = create_asr_resolver(
         repo_id="example/model", subfolder=model_subfolder, revision="fixed-commit", offline=offline
     )
-    assert resolver.resolve_model(quantization="int8") == expected | {"config": config_path}
+    resolved = resolver.resolve_model(quantization="int8")
+    assert resolved.paths == expected | {"config": config_path}
+    assert resolved.config == {"model_type": "nemo-conformer-tdt"}
     flags = [True] if cached else [True, False]
     assert [call["local_files_only"] for call in calls] == flags * 2
     assert calls[0]["allow_patterns"] == [f"{model_subfolder}/config.json"]
@@ -611,7 +748,7 @@ def test_recursive_download_patterns(
 
     mock_snapshot_download(tmp_path, monkeypatch, repo_files)
     resolver = Resolver(spec, repo_id="example/model", subfolder=model_dir.as_posix())
-    assert resolver.resolve_model() == {key: tmp_path / file for key, file in repo_files.items()}
+    assert resolver.resolve_model().paths == {key: tmp_path / file for key, file in repo_files.items()}
 
 
 def test_download_ort_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -623,7 +760,9 @@ def test_download_ort_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
     mock_snapshot_download(tmp_path, monkeypatch, repo_files)
     resolver = create_asr_resolver("nemo-parakeet-tdt-0.6b-v3", subfolder="export")
-    assert resolver.resolve_model(quantization="int8") == {key: tmp_path / file for key, file in repo_files.items()}
+    assert resolver.resolve_model(quantization="int8").paths == {
+        key: tmp_path / file for key, file in repo_files.items()
+    }
 
 
 @pytest.mark.parametrize("data_suffix", [".data", "_data"])
@@ -634,7 +773,7 @@ def test_download_external_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 
     mock_snapshot_download(tmp_path, monkeypatch, repo_files)
     resolver = create_asr_resolver("nemo-parakeet-tdt-0.6b-v3", subfolder="export")
-    assert resolver.resolve_model(quantization="int8") == {
+    assert resolver.resolve_model(quantization="int8").paths == {
         key: tmp_path / file for key, file in repo_files.items() if key != "data"
     }
     assert (tmp_path / data_file).is_file()
@@ -750,14 +889,11 @@ def test_offline_model_file_not_found_error(tmp_path: Path, monkeypatch: pytest.
         resolver.resolve_model(quantization="fp16")
 
 
-def test_remote_config_not_found_error() -> None:
-    with pytest.raises(IOError):  # noqa: PT011
-        create_asr_resolver("alphacep/vosk-model-small-ru").resolve_config()
-
-
-def test_offline_config_not_found_error() -> None:
-    with pytest.raises(FileNotFoundError):
-        create_asr_resolver("alphacep/vosk-model-small-ru", offline=True).resolve_config()
+@pytest.mark.parametrize("offline", [False, True])
+def test_optional_config_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline: bool) -> None:
+    mock_snapshot_download(tmp_path, monkeypatch, {})
+    resolver = create_asr_resolver("alphacep/vosk-model-small-ru", offline=offline)
+    assert resolver.resolve_config() == {}
 
 
 def test_resolve_model_file_not_found_error() -> None:

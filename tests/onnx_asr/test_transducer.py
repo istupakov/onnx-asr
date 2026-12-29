@@ -8,6 +8,7 @@ import pytest
 from onnx_asr.models.gigaam import GigaamV2Rnnt
 from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.nemo import NemoConformerTdt
+from onnx_asr.resolver import ModelFiles
 
 
 def test_tdt_batch_independent_positions_and_states() -> None:
@@ -79,7 +80,7 @@ def test_gigaam_fixed_batch_heads(
     decoder.get_inputs.return_value = [Mock(shape=[decoder_batch, 1])]
     joint.get_inputs.return_value = [Mock(shape=[joint_batch, 1, 1])]
     monkeypatch.setattr("onnx_asr.models.gigaam.create_onnx_session", Mock(side_effect=[Mock(), decoder, joint]))
-    model = GigaamV2Rnnt({name: Path(name) for name in ("encoder", "decoder", "joint")}, Mock(), {})
+    model = GigaamV2Rnnt(ModelFiles({name: Path(name) for name in ("encoder", "decoder", "joint")}), Mock(), {})
     model.config = {"max_tokens_per_step": 1}
     model._vocab_size = 3
     model._blank_idx = 0

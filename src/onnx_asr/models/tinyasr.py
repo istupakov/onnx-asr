@@ -4,7 +4,6 @@ import json
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from itertools import compress
-from pathlib import Path
 from typing import NotRequired
 
 import numpy as np
@@ -13,11 +12,12 @@ import numpy.typing as npt
 from onnx_asr.asr import AsrConfig, TimestampedResult, _AsrWithTransducerDecoding, _concat_batch
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 
 class _TinyAsrConfig(AsrConfig):
-    languages: list[str]
+    language_slots: dict[str, int]
     shared_vocab_size: int
     language_vocab_size: int
     first_block_all: NotRequired[bool]
@@ -31,14 +31,14 @@ class _TinyAsrConfig(AsrConfig):
 
 def _language_masks(tokens: list[str], config: _TinyAsrConfig) -> npt.NDArray[np.bool_]:
     """Mask foreign vocabulary blocks and pieces containing another language's exclusive characters."""
-    languages = config["languages"]
+    languages = config["language_slots"]
     shared = config["shared_vocab_size"]
     block_size = config["language_vocab_size"]
     characters = config.get("language_characters", {})
     reserved = set("".join(characters.values()))
     masks = np.ones((len(languages), len(tokens)), dtype=np.bool_)
     masks[:, : shared + (block_size if config.get("first_block_all", True) else 0)] = False
-    for i, code in enumerate(languages):
+    for code, i in languages.items():
         mask = masks[i]
         start = shared + i * block_size
         mask[start : start + block_size] = False
@@ -72,20 +72,20 @@ class TinyAsr(_AsrWithTransducerDecoding[_State]):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._encoder = create_onnx_session(model_files["encoder"], onnx_options)
-        self._decoder = create_onnx_session(model_files["decoder"], self.decoder_config)
-        self._joiner = create_onnx_session(model_files["joiner"], self.decoder_config)
+        self._encoder = create_onnx_session(model_files.paths["encoder"], onnx_options)
+        self._decoder = create_onnx_session(model_files.paths["decoder"], self.decoder_config)
+        self._joiner = create_onnx_session(model_files.paths["joiner"], self.decoder_config)
         self._state_shape = next(
             ((x.shape[0], 1, x.shape[2]) for x in self._decoder.get_inputs() if x.name == "h"), None
         )
         self._blank_idx = self.config["blank_idx"]
-        tokens = json.loads(model_files["tokens"].read_text(encoding="utf-8"))
+        tokens = json.loads(model_files.paths["tokens"].read_text(encoding="utf-8"))
         self._vocab = {i: token.replace("▁", " ") for i, token in enumerate(tokens)}
         self._vocab_size = len(tokens)
         self._masks = _language_masks(tokens, self.config)
@@ -98,24 +98,21 @@ class TinyAsr(_AsrWithTransducerDecoding[_State]):
     def _max_tokens_per_step(self) -> int:
         return self.config["max_tokens_per_step"]
 
-    def _get_supported_languages(self) -> tuple[str, ...]:
-        return tuple(sorted(self.config["languages"]))
-
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None
     ) -> Iterator[TimestampedResult]:
         """Select one language for this batch and report it with each result."""
-        languages = self.config["languages"]
+        languages = self.config["language_slots"]
         language = kwargs.get("language")
         if language is None:
             if len(languages) != 1:
                 msg = f"TinyASR requires a language. Supported codes: {', '.join(languages)}."
                 raise ValueError(msg)
-            language = languages[0]
+            language = next(iter(languages))
         code = str(language).strip().lower()
         if code not in languages:
-            raise LanguageNotSupportedError(code, languages)
-        kwargs["language_id"] = languages.index(code)
+            raise LanguageNotSupportedError(code, sorted(languages))
+        kwargs["language_id"] = languages[code]
         for result in super().recognize_batch(waveforms, waveforms_len, **kwargs):
             result.metadata = {"language": code}
             yield result

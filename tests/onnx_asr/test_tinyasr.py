@@ -15,7 +15,7 @@ def _config(languages: list[str], *, rnnt: bool = False) -> _TinyAsrConfig:
     return {
         "model_type": "tinyasr",
         "max_audio_samples": 640_000,
-        "languages": languages,
+        "language_slots": {code: i for i, code in enumerate(languages)},
         "shared_vocab_size": 2,
         "language_vocab_size": 1,
         "context_size": 2,
@@ -34,6 +34,8 @@ def _load(
     for graph in ("encoder", "decoder", "joiner"):
         (path / f"{graph}.onnx").touch()
     config = _config(languages, rnnt=rnnt)
+    # Slot IDs, not JSON key order, determine encoder inputs and vocabulary masks.
+    config["language_slots"] = dict(reversed(config["language_slots"].items()))
     (path / "config.json").write_text(json.dumps(config), encoding="utf-8")
     (path / "tokens.json").write_text(
         json.dumps(["<blk>", '"', "▁hi", "▁да", "▁так"][: 2 + len(languages)]), encoding="utf-8"

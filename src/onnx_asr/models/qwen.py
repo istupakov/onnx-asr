@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from functools import cached_property
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -15,6 +14,7 @@ from onnx_asr.asr import AsrConfig, BaseAsr, TimestampedResult
 from onnx_asr.models.qwen_alignment import QwenAlignment, QwenAlignmentConfig
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session, create_ort_value, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import AudioTooLongError, LanguageNotSupportedError, decode_byte_vocab, decode_utf8, read_vocab
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ class _QwenConfig(AsrConfig):
     asr_text_token_id: int
     prompt_prefix: list[int]
     prompt_suffix: list[int]
-    language_prompts: dict[str, list[int]]
+    language_slots: dict[str, list[int]]
 
 
 class Qwen3Asr(BaseAsr):
@@ -46,20 +46,20 @@ class Qwen3Asr(BaseAsr):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         """Load the base BPE vocabulary and the encoder and decoder sessions."""
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._vocab = decode_byte_vocab(read_vocab(model_files["vocab"]))
-        self._alignment_path = model_files.get("alignment")
+        self._vocab = decode_byte_vocab(read_vocab(model_files.paths["vocab"]))
+        self._alignment_path = model_files.paths.get("alignment")
         if self._alignment_path is not None:
             self._alignment_config: QwenAlignmentConfig = json.loads(
-                model_files["alignment_config"].read_text(encoding="utf-8")
+                model_files.paths["alignment_config"].read_text(encoding="utf-8")
             )
-        self._languages = {tuple(ids): code for code, ids in self.config["language_prompts"].items()}
+        self._languages = {tuple(ids): code for code, ids in self.config["language_slots"].items()}
 
         self._kv_heads = self.config["decoder_kv_heads"]
         self._head_dim = self.config["decoder_head_dim"]
@@ -69,9 +69,11 @@ class Qwen3Asr(BaseAsr):
             for kind in ("key", "value")
         ]
 
-        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._encoder = create_onnx_session(
+            model_files.paths["encoder"], onnx_options, transform_shapes=self._encoder_shapes
+        )
         self._decoder = create_onnx_session(
-            model_files["decoder"], self.decoder_config, transform_shapes=self._decoder_shapes
+            model_files.paths["decoder"], self.decoder_config, transform_shapes=self._decoder_shapes
         )
 
         self._device = get_onnx_device(self._decoder)
@@ -115,7 +117,7 @@ class Qwen3Asr(BaseAsr):
         audio = self._audio_chunks(waveform_len_ms) * 13
         prompt = audio + len(self.config["prompt_prefix"]) + len(self.config["prompt_suffix"])
         if point == "max":
-            tokens = prompt + max(map(len, self.config["language_prompts"].values()), default=0)
+            tokens = prompt + max(map(len, self.config["language_slots"].values()), default=0)
             # Prefill emits the first token. The last generated token never enters the cache.
             history = tokens + max(audio, self._min_decode_steps) - 2
         else:
@@ -134,9 +136,6 @@ class Qwen3Asr(BaseAsr):
     @property
     def _preprocessor_name(self) -> str:
         return "qwen"
-
-    def _get_supported_languages(self) -> tuple[str, ...]:
-        return tuple(sorted(self.config["language_prompts"]))
 
     def _encode(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64]
@@ -159,7 +158,7 @@ class Qwen3Asr(BaseAsr):
         prefix = self.config["prompt_prefix"]
         suffix = self.config["prompt_suffix"]
         if language is not None:
-            suffix = suffix + self.config["language_prompts"][language]
+            suffix = suffix + self.config["language_slots"][language]
 
         # Left padding puts the last prompt token in the same column for every recording.
         width = int(audio_lens.max()) + len(prefix) + len(suffix)
@@ -263,7 +262,7 @@ class Qwen3Asr(BaseAsr):
     ) -> Iterator[TimestampedResult]:
         """Transcribe a batch and keep only text tokens and their corresponding scores."""
         language = str(code) if (code := kwargs.get("language")) is not None else None
-        languages = self.config["language_prompts"]
+        languages = self.config["language_slots"]
         if language is not None and language not in languages:
             raise LanguageNotSupportedError(language, sorted(languages))
 
@@ -272,7 +271,7 @@ class Qwen3Asr(BaseAsr):
         if align:
             limit = self._alignment_config["max_audio_samples"]
             if (length := int(waveforms_len.max(initial=0))) > limit:
-                raise AudioTooLongError(length, limit, self._get_sample_rate())
+                raise AudioTooLongError(length, limit, self.model_info.sample_rate)
 
         features, features_lens = self._preprocessor(waveforms, waveforms_len)
         embeds, lengths = self._encode(features, features_lens)

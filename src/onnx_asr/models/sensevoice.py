@@ -1,7 +1,6 @@
 """SenseVoice CTC model implementation."""
 
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import NotRequired
 
 import numpy as np
@@ -10,6 +9,7 @@ import numpy.typing as npt
 from onnx_asr.asr import AsrConfig, TimestampedResult, _AsrWithVocab, _ctc_decode
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor, ScaledPreprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 _PROMPTS = ("language", "emotion", "event", "textnorm")
@@ -30,7 +30,7 @@ class SenseVoice(_AsrWithVocab):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
@@ -40,7 +40,9 @@ class SenseVoice(_AsrWithVocab):
         self._languages.pop("nospeech", None)
         self._textnorm = self.config["textnorm"]
         self._preprocessor = ScaledPreprocessor(self._preprocessor, 32768.0)
-        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._model = create_onnx_session(
+            model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
+        )
 
     def _encoder_shapes(self, batch: int, waveform_len_ms: int) -> str:
         # Kaldi keeps only complete 25 ms windows with a 10 ms step.
@@ -55,9 +57,6 @@ class SenseVoice(_AsrWithVocab):
     @property
     def _subsampling_factor(self) -> int:
         return self.config["subsampling_factor"]
-
-    def _get_supported_languages(self) -> tuple[str, ...]:
-        return tuple(sorted(self._languages.keys() - {"auto"}))
 
     def _metadata(self, prompts: npt.NDArray[np.int64]) -> dict[str, str]:
         metadata = {}

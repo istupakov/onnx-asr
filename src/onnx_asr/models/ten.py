@@ -1,7 +1,6 @@
 """TEN VAD with zero pitch and call-local streaming state."""
 
 from collections.abc import Iterator
-from pathlib import Path
 from typing import ClassVar, Literal
 
 import numpy as np
@@ -9,6 +8,7 @@ import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import PreprocessorFactory
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 
@@ -22,12 +22,13 @@ class TenVad(Vad):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: PreprocessorFactory,
         onnx_options: OnnxSessionOptions,
     ):
         """Load a model with embedded normalization and feature context."""
-        self._model = create_onnx_session(model_files["model"], onnx_options)
+        self.model_info = self.get_model_info(model_files)
+        self._model = create_onnx_session(model_files.paths["model"], onnx_options)
         self._preprocessor = preprocessor_factory("ten", waveform_samples=(self._window_size, self._window_size))
 
     @staticmethod

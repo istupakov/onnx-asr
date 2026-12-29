@@ -1,13 +1,13 @@
 """GigaAM VAD implementation."""
 
 from collections.abc import Iterator
-from pathlib import Path
 from typing import ClassVar, Literal
 
 import numpy as np
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import PreprocessorFactory
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
 
@@ -21,12 +21,15 @@ class GigaamVad(Vad):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: PreprocessorFactory,
         onnx_options: OnnxSessionOptions,
     ):
         """Create model with the GigaAM v3/v4 preprocessor."""
-        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
+        self.model_info = self.get_model_info(model_files)
+        self._model = create_onnx_session(
+            model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
+        )
         self._preprocessor = preprocessor_factory("gigaam_v4", waveform_samples=(self._window_size, self._window_size))
 
     @staticmethod

@@ -23,6 +23,8 @@ from onnx_asr.vad import (
 class _ProbabilityVad(Vad):
     """Use constant 10ms audio frames as probabilities, without external models."""
 
+    model_info = Vad.default_model_info
+
     def iter_probabilities(
         self, stream: AudioStream, sample_rate: Literal[8_000, 16_000]
     ) -> Iterator[ProbabilityChunk]:

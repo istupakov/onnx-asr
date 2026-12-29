@@ -1,6 +1,5 @@
 """Offline FireRed VAD implementation."""
 
-from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
@@ -8,6 +7,7 @@ import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import PreprocessorFactory, ScaledPreprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array
 from onnx_asr.vad import WindowedVad
 
@@ -23,15 +23,18 @@ class FireRedVad(WindowedVad):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: PreprocessorFactory,
         onnx_options: OnnxSessionOptions,
     ):
         """Load the model with embedded CMVN and the Kaldi-compatible frontend."""
-        super().__init__(model_files.get("config"))
+        super().__init__(model_files)
         waveform_samples = (self._minimum_samples, self._window_size)
         self._model = create_onnx_session(
-            model_files["model"], onnx_options, transform_shapes=self._encoder_shapes, waveform_samples=waveform_samples
+            model_files.paths["model"],
+            onnx_options,
+            transform_shapes=self._encoder_shapes,
+            waveform_samples=waveform_samples,
         )
         self._preprocessor = ScaledPreprocessor(
             preprocessor_factory("kaldi_povey", waveform_samples=waveform_samples), 32768.0

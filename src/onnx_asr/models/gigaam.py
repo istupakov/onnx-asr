@@ -1,7 +1,6 @@
 """GigaAM v2+ model implementations."""
 
 from collections.abc import Callable, Iterator
-from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
@@ -16,6 +15,7 @@ from onnx_asr.asr import (
 )
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int32_array, is_int64_array
 
 
@@ -50,13 +50,15 @@ class GigaamV2Ctc(_AsrWithCtcDecoding, _GigaamV2):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._model = create_onnx_session(
+            model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
+        )
 
     def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
         return "features:{batch}x64x{len},feature_lengths:{batch}".format(len=waveform_len_ms // 10, **kwargs)
@@ -100,20 +102,22 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._encoder = create_onnx_session(
+            model_files.paths["encoder"], onnx_options, transform_shapes=self._encoder_shapes
+        )
         self._decoder = create_onnx_session(
-            model_files["decoder"],
+            model_files.paths["decoder"],
             self.decoder_config,
             transform_shapes=self._decoder_shapes if self._has_decoder_shapes else None,
         )
         self._joiner = create_onnx_session(
-            model_files["joint"],
+            model_files.paths["joint"],
             self.decoder_config,
             transform_shapes=self._joiner_shapes if self._has_decoder_shapes else None,
         )
@@ -192,7 +196,7 @@ class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
@@ -202,9 +206,6 @@ class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
         vectors = np.eye(self.LANGUAGE_VECTOR_SIZE, dtype=np.float32)
         self._language_vectors = {code: vectors[slot] for code, slot in self.config["language_slots"].items()}
         self._default_language = self.config.get("default_language", "auto")
-
-    def _get_supported_languages(self) -> tuple[str, ...] | None:
-        return tuple(sorted(self._language_vectors.keys() - {"auto"})) or None
 
     def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
         return super()._encoder_shapes(waveform_len_ms, **kwargs) + ",language_vector:{batch}x{size}".format(

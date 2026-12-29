@@ -169,10 +169,10 @@ class Manager:
         return Resampler(sample_rate, self._with_tensorrt_profile(self.resampler_config))
 
     def _create_asr_adapter(self, asr: Asr) -> TextResultsAsrAdapter:
-        return TextResultsAsrAdapter(asr, self._create_resampler(asr._get_sample_rate()))
+        return TextResultsAsrAdapter(asr, self._create_resampler(asr.model_info.sample_rate))
 
     def _create_se_adapter(self, se: SpeakerEmbedding) -> SeAdapter:
-        return SeAdapter(se, self._create_resampler(se._get_sample_rate()))
+        return SeAdapter(se, self._create_resampler(se.model_info.sample_rate))
 
     @staticmethod
     def _add_onnxruntime_load_note(exc: Exception, *, from_hf_cache: bool) -> None:

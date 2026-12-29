@@ -5,7 +5,7 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import gigaam
 import numpy as np
@@ -13,13 +13,15 @@ import numpy.typing as npt
 import onnx
 import torch
 
-from onnx_asr.asr import TimestampedResult
+from onnx_asr.asr import AsrModelInfo, TimestampedResult
 from wrappers.gigaam_onnx import optimize_encoder
 from wrappers.transducer import transducer_config
 
 
 class GigaamASR:
     """Wrapper model for GigaAM ASR."""
+
+    model_info = AsrModelInfo()
 
     def __init__(self, model: str, device: str = "cpu", head: str | None = None, *, fp16_encoder: bool = False):
         """Load a model by its GigaAM name, e.g. v3_e2e_ctc or v4_ctc."""
@@ -35,10 +37,6 @@ class GigaamASR:
         if self.head not in self.heads:
             msg = f"Unknown head {self.head!r}; available heads: {list(self.heads)}"
             raise ValueError(msg)
-
-    @staticmethod
-    def _get_sample_rate() -> Literal[8_000, 16_000]:
-        return 16_000
 
     @torch.inference_mode()
     def recognize_batch(

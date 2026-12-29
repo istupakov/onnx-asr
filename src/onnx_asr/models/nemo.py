@@ -7,7 +7,6 @@ import unicodedata
 from collections.abc import Callable, Iterator
 from functools import cached_property
 from math import ceil
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -24,6 +23,7 @@ from onnx_asr.asr import (
 from onnx_asr.models.ctc_alignment import align_tokens
 from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session, create_ort_value, get_onnx_device
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import LanguageNotSupportedError, is_float32_array, is_int64_array
 
 if TYPE_CHECKING:
@@ -92,13 +92,15 @@ class NemoConformerCtc(_AsrWithCtcDecoding, _NemoConformer):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._model = create_onnx_session(model_files["model"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._model = create_onnx_session(
+            model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
+        )
         # Some convolutional CTC exports omit the length input.
         self._model_has_length = any(i.name == "length" for i in self._model.get_inputs())
 
@@ -120,15 +122,17 @@ class NemoConformerRnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _NemoConformer)
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._encoder = create_onnx_session(
+            model_files.paths["encoder"], onnx_options, transform_shapes=self._encoder_shapes
+        )
         self._decoder_joint = create_onnx_session(
-            model_files["decoder_joint"],
+            model_files.paths["decoder_joint"],
             self.decoder_config,
             transform_shapes=self._decoder_shapes if self._has_decoder_shapes else None,
         )
@@ -204,15 +208,17 @@ class _ConformerAED(_NemoConformer):
 
     def __init__(
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._encoder = create_onnx_session(model_files["encoder"], onnx_options, transform_shapes=self._encoder_shapes)
+        self._encoder = create_onnx_session(
+            model_files.paths["encoder"], onnx_options, transform_shapes=self._encoder_shapes
+        )
         self._decoder = create_onnx_session(
-            model_files["decoder"], self.decoder_config, transform_shapes=self._decoder_shapes
+            model_files.paths["decoder"], self.decoder_config, transform_shapes=self._decoder_shapes
         )
 
         self._tokens = {token: id for id, token in self._vocab.items()}
@@ -313,15 +319,15 @@ class NemoConformerAED(_ConformerAED):
 
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
         self._alignment = (
-            create_onnx_session(model_files["alignment"], onnx_options, transform_shapes=self._encoder_shapes)
-            if "alignment" in model_files
+            create_onnx_session(model_files.paths["alignment"], onnx_options, transform_shapes=self._encoder_shapes)
+            if "alignment" in model_files.paths
             else None
         )
         # Flash has a separate space token per tokenizer. Only v2 prefixes the prompt with a space.

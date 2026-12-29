@@ -1,7 +1,7 @@
 """Wrapper for T-One ASR."""
 
 from collections.abc import Iterator
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -10,11 +10,13 @@ from tone import DecoderType, StreamingCTCPipeline
 from tone.onnx_wrapper import StreamingCTCModel
 from tone.pipeline import BeamSearchCTCDecoder, GreedyCTCDecoder, StreamingLogprobSplitter
 
-from onnx_asr.asr import TimestampedResult
+from onnx_asr.asr import AsrModelInfo, TimestampedResult
 
 
 class TOneASR:
     """Wrapper model for T-One ASR."""
+
+    model_info = AsrModelInfo(sample_rate=8_000)
 
     def __init__(self, decoding: str = "greedy", threads: int = 0):
         """Create wrapper."""
@@ -30,10 +32,6 @@ class TOneASR:
             else BeamSearchCTCDecoder.from_hugging_face()
         )
         self.model: Any = StreamingCTCPipeline(StreamingCTCModel(session), StreamingLogprobSplitter(), decoder)
-
-    @staticmethod
-    def _get_sample_rate() -> Literal[8_000, 16_000]:
-        return 8_000
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None

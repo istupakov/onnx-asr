@@ -11,6 +11,7 @@ import pytest
 from onnx_asr.adapters import TextResultsAsrAdapter
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt, _DecodedBatch
 from onnx_asr.models.whisper_alignment import align_tokens
+from onnx_asr.resolver import ModelFiles
 
 
 def test_whisper_hf_detect_language_excludes_non_language_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -33,13 +34,11 @@ def make_model(
     tags: tuple[str, ...] = (),
 ) -> WhisperHf:
     files = {
-        "config": tmp_path / "config.json",
         "vocab": tmp_path / "vocab.json",
         "added_tokens": tmp_path / "added_tokens.json",
         "encoder": tmp_path / "encoder_model.onnx",
         "decoder": tmp_path / "decoder_model_merged.onnx",
     }
-    files["config"].write_text(model_config, encoding="utf-8")
     if generation_config is not None:
         files["generation_config"] = tmp_path / "generation_config.json"
         files["generation_config"].write_text(generation_config, encoding="utf-8")
@@ -49,7 +48,7 @@ def make_model(
     files["added_tokens"].write_text(json.dumps(added_tokens), encoding="utf-8")
     monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", Mock())
     monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", Mock(return_value=("cpu", 0)))
-    asr = WhisperHf(files, Mock(), {})
+    asr = WhisperHf(ModelFiles(files, json.loads(model_config)), Mock(), {})
     monkeypatch.setattr(asr, "_create_state", Mock(return_value={}))
     return asr
 
@@ -127,11 +126,10 @@ def test_whisper_hf_partial_mode_tags(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_whisper_ort_token_masks(mask_inputs: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     files = {
         "model": tmp_path / "model.onnx",
-        "config": tmp_path / "config.json",
         "vocab": tmp_path / "vocab.json",
         "added_tokens": tmp_path / "added_tokens.json",
     }
-    files["config"].write_text('{"suppress_tokens": [1], "begin_suppress_tokens": [3]}', encoding="utf-8")
+    config: dict[str, object] = {"suppress_tokens": [1], "begin_suppress_tokens": [3]}
     files["vocab"].write_text('{"<|startoftranscript|>": 0, "<|endoftext|>": 2, "a": 6, "b": 7}', encoding="utf-8")
     files["added_tokens"].write_text(
         '{"<|en|>": 1, "<|ru|>": 3, "<|transcribe|>": 4, "<|notimestamps|>": 5}', encoding="utf-8"
@@ -153,7 +151,7 @@ def test_whisper_ort_token_masks(mask_inputs: str, tmp_path: Path, monkeypatch: 
     monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", Mock(return_value=model))
     features = np.zeros((2, 1), dtype=np.float32)
     preprocessor = Mock(return_value=(features, None))
-    asr = WhisperOrt(files, Mock(return_value=preprocessor), {})
+    asr = WhisperOrt(ModelFiles(files, config), Mock(return_value=preprocessor), {})
 
     results = list(
         asr.recognize_batch(
@@ -217,10 +215,7 @@ def test_whisper_alignment_prefers_left_on_ties() -> None:
 
 @pytest.mark.parametrize("heads", [[[0, 1]], [[0, 2]], [[0, 1], [1, 0]], []])
 def test_whisper_hf_token_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heads: list[list[int]]) -> None:
-    files = {
-        name: tmp_path / name for name in ("config", "vocab", "added_tokens", "generation_config", "encoder", "decoder")
-    }
-    files["config"].write_text('{"median_filter_width": 3}', encoding="utf-8")
+    files = {name: tmp_path / name for name in ("vocab", "added_tokens", "generation_config", "encoder", "decoder")}
     files["generation_config"].write_text(
         json.dumps({"alignment_heads": heads, "suppress_tokens": [0], "begin_suppress_tokens": [1]}), encoding="utf-8"
     )
@@ -233,7 +228,7 @@ def test_whisper_hf_token_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     ]
     monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", Mock(return_value=decoder))
     monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", Mock(return_value=("cpu", 0)))
-    asr = WhisperHf(files, Mock(), {})
+    asr = WhisperHf(ModelFiles(files, {"median_filter_width": 3}), Mock(), {})
     monkeypatch.setattr(asr, "_encode", Mock())
     adapter = TextResultsAsrAdapter(asr, Mock(side_effect=lambda audio, lengths, _rate: (audio, lengths)))
     waves: list[str | Path | npt.NDArray[np.float32]] = [
@@ -290,7 +285,10 @@ def test_whisper_hf_decoder_device(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr("onnx_asr.models.whisper.create_onnx_session", sessions)
     monkeypatch.setattr("onnx_asr.models.whisper.get_onnx_device", device)
     model = WhisperHf(
-        files, Mock(), {"providers": ["CUDAExecutionProvider"]}, decoder_config={"providers": ["CPUExecutionProvider"]}
+        ModelFiles(files),
+        Mock(),
+        {"providers": ["CUDAExecutionProvider"]},
+        decoder_config={"providers": ["CPUExecutionProvider"]},
     )
     encoder, decoder = sessions.call_args_list
     assert encoder.args[1]["providers"] == ["CUDAExecutionProvider"]
