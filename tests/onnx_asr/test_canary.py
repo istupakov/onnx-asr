@@ -159,7 +159,7 @@ def test_canary_profiles(
     assert provider not in NemoConformerAED._get_excluded_providers()
     assert "CoreMLExecutionProvider" in NemoConformerAED._get_excluded_providers()
     sessions = Mock(side_effect=[Mock(), decoder])
-    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", sessions)
+    monkeypatch.setattr("onnxruntime.InferenceSession", sessions)
     make_model(
         tmp_path,
         monkeypatch,
@@ -192,7 +192,7 @@ def test_canary_profiles(
 @pytest.mark.parametrize("provider", ["CPUExecutionProvider", "CUDAExecutionProvider"])
 def test_canary_legacy_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock, provider: str) -> None:
     sessions = Mock(side_effect=[Mock(), decoder])
-    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", sessions)
+    monkeypatch.setattr("onnxruntime.InferenceSession", sessions)
     providers = [provider]
     make_model(tmp_path, monkeypatch, decoder, flash=True, options={"providers": providers})
     encoder, decoder_call = sessions.call_args_list
@@ -281,7 +281,7 @@ def test_flash_incomplete_timestamps(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 def test_canary_decoder_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decoder: Mock) -> None:
     sessions = Mock(side_effect=[Mock(), decoder])
-    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", sessions)
+    monkeypatch.setattr("onnxruntime.InferenceSession", sessions)
     make_model(
         tmp_path,
         monkeypatch,

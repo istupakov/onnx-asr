@@ -1,19 +1,27 @@
 """Whisper model implementations."""
 
+from __future__ import annotations
+
 import json
 import re
 from abc import abstractmethod
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
-from onnxruntime import OrtValue
 
 from onnx_asr.asr import AsrConfig, BaseAsr, TimestampedResult
 from onnx_asr.models.whisper_alignment import align_tokens
-from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_onnx_session, get_onnx_device
+from onnx_asr.onnx import (
+    OnnxSessionOptions,
+    Provider,
+    TensorRtOptions,
+    create_onnx_session,
+    create_ort_value,
+    get_onnx_device,
+)
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.utils import (
     LanguageNotSupportedError,
@@ -23,6 +31,9 @@ from onnx_asr.utils import (
     is_int32_array,
     log_softmax,
 )
+
+if TYPE_CHECKING:
+    from onnxruntime import OrtValue
 
 
 class _DecodedBatch(NamedTuple):
@@ -85,7 +96,7 @@ class _Whisper(BaseAsr):
 
     def _encode(self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64]) -> OrtValue:
         input_features, _ = self._preprocessor(waveforms, waveforms_len)
-        return OrtValue.ortvalue_from_numpy(input_features)
+        return create_ort_value(input_features)
 
     @abstractmethod
     def _decoding(
@@ -283,7 +294,7 @@ class WhisperHf(_Whisper):
 
     def _create_state(self) -> dict[str, OrtValue]:
         return {
-            x.name: OrtValue.ortvalue_from_numpy(np.zeros((0, x.shape[1], 0, x.shape[3]), dtype=np.float32))
+            x.name: create_ort_value(np.zeros((0, x.shape[1], 0, x.shape[3]), dtype=np.float32))
             for x in self._decoder.get_inputs()
             if x.name.startswith("past_key_values.")
         }

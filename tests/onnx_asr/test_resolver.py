@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -372,6 +373,37 @@ def test_custom_model_without_config(tmp_path: Path, subfolder: str) -> None:
     expected = write_files(tmp_path / subfolder, {"model": "model.onnx"})
     resolver = Resolver(spec, local_dir=tmp_path / subfolder)
     assert resolver.resolve_model() == expected
+
+
+def test_without_onnxruntime(tmp_path: Path) -> None:
+    write_files(
+        tmp_path,
+        {"model": "v3_ctc.int8.onnx", "vocab": "v3_vocab.txt", "vad": "silero_vad.onnx", "se": "se/speaker.onnx"},
+    )
+    # Start with a fresh import graph because the test suite already imports ONNX Runtime.
+    code = """
+import sys
+from pathlib import Path
+
+sys.modules["onnxruntime"] = None
+from onnx_asr.manager import Manager
+from onnx_asr.model_specs import create_asr_resolver, create_se_resolver, create_vad_resolver
+
+try:
+    Manager()
+except ModuleNotFoundError as exc:
+    assert "onnx-asr[cpu]" in str(exc)
+else:
+    raise AssertionError("Expected missing ONNX Runtime")
+
+root = Path(sys.argv[1])
+asr = create_asr_resolver("gigaam-v3-ctc", local_dir=root)
+files = asr.resolve_model(quantization="int8")
+assert files["model"] == root / "v3_ctc.int8.onnx"
+assert create_vad_resolver("silero", local_dir=root).resolve_model()["model"] == root / "silero_vad.onnx"
+assert create_se_resolver(local_dir=root / "se").resolve_model()["model"] == root / "se/speaker.onnx"
+"""
+    subprocess.run([sys.executable, "-c", code, tmp_path], check=True)  # noqa: S603
 
 
 def test_without_huggingface_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

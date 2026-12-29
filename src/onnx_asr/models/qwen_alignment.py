@@ -1,16 +1,20 @@
 """Qwen3 forced alignment of ASR tokens against log-Mel features."""
 
+from __future__ import annotations
+
 import re
 import unicodedata
 from collections.abc import Iterator
 from itertools import pairwise
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 import numpy as np
 import numpy.typing as npt
-from onnxruntime import InferenceSession
 
 from onnx_asr.utils import is_int64_array
+
+if TYPE_CHECKING:
+    from onnxruntime import InferenceSession
 
 _Group = tuple[int, int, str]
 _Times = tuple[list[float], list[float]] | tuple[None, None]

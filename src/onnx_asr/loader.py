@@ -1,11 +1,11 @@
 """Loader for ASR and VAD models."""
 
+from __future__ import annotations
+
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
-
-import onnxruntime as rt
+from typing import TYPE_CHECKING, Any
 
 from onnx_asr.adapters import TextResultsAsrAdapter, VadAdapter
 from onnx_asr.manager import Manager, PreprocessorRuntimeConfig
@@ -18,6 +18,9 @@ from onnx_asr.model_specs import (
     create_vad_resolver,
 )
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtProfile
+
+if TYPE_CHECKING:
+    import onnxruntime as rt
 
 
 def load_model(

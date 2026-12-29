@@ -109,7 +109,7 @@ def test_alignment_profile(
         }
     session = Mock()
     monkeypatch.setattr("onnx_asr.models.qwen.create_onnx_session", create_onnx_session)
-    monkeypatch.setattr("onnx_asr.onnx.rt.InferenceSession", session)
+    monkeypatch.setattr("onnxruntime.InferenceSession", session)
     alignment = aligned_model._alignment
     assert alignment is not None
     assert aligned_model._alignment is alignment
