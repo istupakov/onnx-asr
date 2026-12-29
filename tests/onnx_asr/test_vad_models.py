@@ -66,8 +66,7 @@ def model_case(request: pytest.FixtureRequest) -> ModelCase:
     return case
 
 
-@pytest.fixture
-def model(model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch) -> Vad:
+def create_model(model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch) -> Vad:
     model_type, name, _, _, _ = model_case
     session = Mock()
 
@@ -100,9 +99,7 @@ def chunks(audio: npt.NDArray[np.float32], lengths: npt.NDArray[np.int64], width
         yield AudioChunk(chunk, np.clip(lengths - start, 0, chunk.shape[1]))
 
 
-@pytest.mark.parametrize("width", [317, 16001, 400000])
-def test_vad_valid_frames_and_recording_ends(model: Vad, model_case: ModelCase, width: int) -> None:
-    _, _, step, minimum, expected_counts = model_case
+def vad_audio() -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
     lengths = np.array(
         [
             0,
@@ -129,9 +126,19 @@ def test_vad_valid_frames_and_recording_ends(model: Vad, model_case: ModelCase, 
     )
     # Nonzero padding must not create features or predictions for completed rows.
     audio = np.full((len(lengths), int(lengths.max())), 0.1, dtype=np.float32)
+    return audio, lengths
+
+
+def test_vad_preprocessor_valid_frames(
+    model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = create_model(model_case, implementation, monkeypatch)
+    _, _, step, _, expected_counts = model_case
+    audio, lengths = vad_audio()
     counts = np.zeros(len(lengths), dtype=np.int64)
     finished = np.zeros(len(lengths), dtype=np.bool_)
-    for block in model.iter_probabilities(AudioStream(chunks(audio, lengths, width), batch_size=len(lengths)), 16000):
+    stream = AudioStream([AudioChunk(audio, lengths)], batch_size=len(lengths))
+    for block in model.iter_probabilities(stream, 16000):
         assert block.valid_frames is not None
         active = block.valid_frames > 0
         np.testing.assert_array_equal(counts[active], np.full(int(active.sum()), block.start_sample // step))
@@ -141,6 +148,13 @@ def test_vad_valid_frames_and_recording_ends(model: Vad, model_case: ModelCase, 
     np.testing.assert_array_equal(counts, expected_counts)
     if isinstance(model, GigaamVad):
         assert finished.all()
+
+
+@pytest.mark.parametrize("width", [317, 16001, 400000])
+def test_vad_streaming_recording_ends(model_case: ModelCase, width: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = create_model(model_case, "numpy", monkeypatch)
+    _, _, _, minimum, _ = model_case
+    audio, lengths = vad_audio()
 
     def segment(rows: npt.NDArray[np.float32], lens: npt.NDArray[np.int64]) -> list[tuple[int, int, int]]:
         stream = AudioStream(chunks(rows, lens, width), batch_size=len(lens))

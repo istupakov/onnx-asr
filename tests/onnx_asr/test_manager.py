@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import Mock
 
+import numpy as np
 import onnxruntime as rt
 import pytest
 
@@ -8,6 +9,8 @@ from onnx_asr import load_model, load_vad
 from onnx_asr.manager import Manager
 from onnx_asr.model_specs import create_asr_resolver, create_vad_resolver
 from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions
+from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
+from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 
 
 def test_with_cpu_provider() -> None:
@@ -20,6 +23,37 @@ def test_with_cpu_provider() -> None:
     assert manager.use_conv_preprocessors is False
     assert manager.preprocessor_config.get("providers") == providers
     assert manager.resampler_config.get("providers") == providers
+
+
+@pytest.mark.parametrize("use_conv_preprocessors", [False, True])
+@pytest.mark.parametrize("max_concurrent_workers", [None, 1, 2])
+@pytest.mark.parametrize("use_numpy_preprocessors", [None, True, False])
+def test_preprocessor_options(
+    max_concurrent_workers: int | None, use_numpy_preprocessors: bool | None, use_conv_preprocessors: bool
+) -> None:
+    manager = Manager(
+        {"providers": ["CPUExecutionProvider"]},
+        preprocessor_config={
+            "max_concurrent_workers": max_concurrent_workers,
+            "use_numpy_preprocessors": use_numpy_preprocessors,
+            "use_conv_preprocessors": use_conv_preprocessors,
+        },
+    )
+    preprocessor = manager._create_preprocessor("kaldi_vosk")
+    if max_concurrent_workers != 1:
+        assert isinstance(preprocessor, ConcurrentPreprocessor)
+        backend = preprocessor.preprocessor
+    else:
+        backend = preprocessor
+    if use_numpy_preprocessors is False:
+        assert isinstance(backend, OnnxPreprocessor)
+    else:
+        assert isinstance(backend, _NumpyPreprocessor)
+
+    waveforms = np.random.default_rng(0).random((2, 16_000), dtype=np.float32)
+    features, lengths = preprocessor(waveforms, np.array([16_000, 8_000], dtype=np.int64))
+    assert features.shape == (2, 100, 80)
+    np.testing.assert_array_equal(lengths, [100, 50])
 
 
 def test_with_cuda_provider() -> None:
