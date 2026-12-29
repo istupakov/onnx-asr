@@ -202,6 +202,14 @@ def test_whisper_alignment_trims_padding() -> None:
     assert align_tokens([], 1, 7) == []
 
 
+def test_whisper_alignment_filters_each_head_before_averaging() -> None:
+    weights = np.array(
+        [[1, 1, 0, 0, 0, 0, 0, 0], [1, 1, 1, 0, 1, 0, 0, 0], [1, 1, 1, 1, 1, 1, 1, 0]],
+        dtype=np.float32,
+    )
+    assert align_tokens([weights, 1 - weights], 8 * 320, 3) == [0, 0.08]
+
+
 def test_whisper_alignment_prefers_left_on_ties() -> None:
     weights = np.array([[1, 1, 1, 1, 0.5, 0, 0, 0]], dtype=np.float32)
     assert align_tokens([weights, 1 - weights], 8 * 320, 7) == [0, 0.1]

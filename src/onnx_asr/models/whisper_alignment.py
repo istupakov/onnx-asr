@@ -55,6 +55,8 @@ def align_tokens(steps: list[npt.NDArray[np.float32]], samples: int, filter_widt
     if radius and weights.shape[-1] > radius:
         padded = np.pad(weights, ((0, 0), (0, 0), (radius, radius)), mode="reflect")
         windows = np.lib.stride_tricks.sliding_window_view(padded, filter_width, axis=-1)
-        weights = np.partition(windows, radius, axis=-1)[..., radius]
+        # Partition one head at a time so the temporary only holds that head's windows.
+        for i, head in enumerate(windows):
+            weights[i] = np.partition(head, radius, axis=-1)[..., radius]
 
     return [int(frame) * 0.02 for frame in _dtw(-weights.mean(axis=0))]
