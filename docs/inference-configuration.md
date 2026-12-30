@@ -228,6 +228,10 @@ take precedence over generated ones.
 Missing values come from the mutable, process-wide
 [`TensorRtOptions`][onnx_asr.onnx.TensorRtOptions] defaults. The default maximum
 audio duration is 30 seconds per item unless the session has its own input limits.
+For both dimensions, `min` and `max` must be positive and `min` must not exceed `max`.
+If you omit `opt`, onnx-asr clamps its default to that range. For example, setting
+only `max.waveform_len_ms` to 5000 also lowers the default `opt` to 5000 ms.
+An explicit `opt` outside the range raises `ValueError` for standard ASR profiles.
 Choose the actual batch size in the recognition or segmentation call.
 
 Generated RNN-T and TDT decoder profiles use a minimum batch size of one

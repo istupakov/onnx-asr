@@ -107,7 +107,8 @@ class Qwen3Asr(BaseAsr):
         elif point == "opt":
             tokens = 2 + 8 * chunks  # Median prompt length per second on FLEURS EN/RU.
         else:
-            tokens = 2 + max(26 * chunks, self._min_decode_steps)
+            # Budget one text token and two timestamps per ASR step before retokenization.
+            tokens = 2 + 3 * max(13 * chunks, self._min_decode_steps)
         # Audio and text can reach their batch maxima in different recordings.
         max_sequence = self._alignment_config["max_sequence_length"]
         return f"{self._encoder_shapes(batch, waveform_len_ms)},input_ids:{batch}x{min(tokens, max_sequence)}"
@@ -125,7 +126,7 @@ class Qwen3Asr(BaseAsr):
             tokens = audio = 1
             history = prompt if point == "opt" else 0
 
-        mask = history + 1
+        mask = history + tokens
         cache = f"{batch}x{self._kv_heads}x{history}x{self._head_dim}"
         return (
             f"input_ids:{batch}x{tokens},audio_embeds:{batch}x{audio}x{self.config['decoder_hidden_size']},"

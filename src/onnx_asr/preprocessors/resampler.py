@@ -1,5 +1,6 @@
 """Waveform resampler implementations."""
 
+from functools import partial
 from importlib.resources import files
 from typing import Literal, get_args
 
@@ -33,17 +34,18 @@ class Resampler:
                 .joinpath(f"resample_{orig_freq // 1000}_{sample_rate // 1000}.onnx")
                 .read_bytes(),
                 onnx_options,
-                transform_shapes=self._preprocessor_shapes,
+                transform_shapes=partial(self._preprocessor_shapes, orig_freq),
             )
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
         return TensorRtOptions.get_provider_names()
 
-    def _preprocessor_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
-        return "waveforms:{batch}x{len},waveforms_lens:{batch}".format(
-            len=kwargs.get("resampler_waveform_len_ms", waveform_len_ms) * 48, **kwargs
-        )
+    @staticmethod
+    def _preprocessor_shapes(orig_freq: int, batch: int, waveform_len_ms: int, point: str) -> str:
+        # Round the lower bound down and the other points up for fractional sample counts.
+        samples = (waveform_len_ms * orig_freq + (0 if point == "min" else 999)) // 1000
+        return f"waveforms:{batch}x{samples},waveforms_lens:{batch}"
 
     def __call__(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64], sample_rate: SampleRates

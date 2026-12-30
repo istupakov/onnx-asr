@@ -87,10 +87,10 @@ class TensorRtOptions:
             return onnx_options
 
         overrides = profile if profile is not None else {}
-        dimensions = {
-            "min": {**cls.profile_min_shapes, **overrides.get("min", {})},
-            "opt": {**cls.profile_opt_shapes, **overrides.get("opt", {})},
-            "max": {**cls.profile_max_shapes, **overrides.get("max", {})},
+        dimensions: dict[str, dict[str, int]] = {
+            "min": dict(cls.profile_min_shapes, **overrides.get("min", {})),
+            "opt": dict(cls.profile_opt_shapes, **overrides.get("opt", {})),
+            "max": dict(cls.profile_max_shapes, **overrides.get("max", {})),
         }
         prefixes = {"TensorrtExecutionProvider": "trt", "NvTensorRTRTXExecutionProvider": "nv"}
         if waveform_samples is not None:
@@ -108,6 +108,17 @@ class TensorRtOptions:
             opt_ms = min(max_ms, max(min_ms, overrides.get("opt", {}).get("waveform_len_ms", max_ms)))
             for point, duration in (("min", min_ms), ("opt", opt_ms), ("max", max_ms)):
                 dimensions[point]["waveform_len_ms"] = duration
+
+        for key in ("batch", "waveform_len_ms"):
+            lower, upper = dimensions["min"][key], dimensions["max"][key]
+            if not 0 < lower <= upper:
+                msg = f"TensorRT profile requires 0 < min.{key} <= max.{key}, got {lower} and {upper}."
+                raise ValueError(msg)
+            opt = dimensions["opt"][key]
+            if key in overrides.get("opt", {}) and not lower <= opt <= upper:
+                msg = f"TensorRT profile opt.{key} must be between {lower} and {upper}, got {opt}."
+                raise ValueError(msg)
+            dimensions["opt"][key] = min(upper, max(lower, opt))
 
         with_point = "point" in signature(transform_shapes).parameters
         shapes = {

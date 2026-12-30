@@ -89,7 +89,7 @@ def test_encoder_shapes(model: Qwen3Asr, ms: int, frames: int) -> None:
 def test_decoder_shapes(model: Qwen3Asr, point: str, ms: int, tokens: int, audio: int, history: int) -> None:
     assert model._decoder_shapes(4, ms, point) == (
         f"input_ids:4x{tokens},audio_embeds:4x{audio}x16,audio_indices:4x{tokens},"
-        f"attention_mask:4x{history + 1},position_ids:4x{tokens},"
+        f"attention_mask:4x{history + tokens},position_ids:4x{tokens},"
         f"past_key.0:4x2x{history}x4,past_value.0:4x2x{history}x4"
     )
 
@@ -124,8 +124,12 @@ def test_alignment_profile(
     assert options[f"{prefix}_profile_max_shapes"] == (
         "features:8x128x40000,features_lens:8,input_ids:8x8192"
         if custom
-        else "features:4x128x3000,features_lens:4,input_ids:4x782"
+        else "features:4x128x3000,features_lens:4,input_ids:4x1172"
     )
+
+
+def test_short_alignment_profile(aligned_model: Qwen3Asr) -> None:
+    assert aligned_model._alignment_shapes(1, 1000, "max") == "features:1x128x100,features_lens:1,input_ids:1x194"
 
 
 def test_prompt(model: Qwen3Asr) -> None:

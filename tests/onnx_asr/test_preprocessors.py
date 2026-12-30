@@ -2,8 +2,39 @@ import numpy as np
 import onnxruntime as rt
 import pytest
 
+from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import IdentityPreprocessor, OnnxPreprocessor, ScaledPreprocessor
+
+
+@pytest.mark.parametrize(
+    ("model_type", "version"),
+    [
+        (GigaamV2Ctc, "v2"),
+        (GigaamV2Rnnt, "v2"),
+        (GigaamV2Ctc, "v3"),
+        (GigaamV2Rnnt, "v3"),
+        (GigaamV4Ctc, "v4"),
+        (GigaamV2Rnnt, "v4"),
+        (GigaamMultilingualV2Rnnt, "v4"),
+    ],
+)
+def test_gigaam_encoder_profile_matches_features(model_type: type[GigaamV2Ctc | GigaamV2Rnnt], version: str) -> None:
+    model = model_type.__new__(model_type)
+    model.config = {"version": version}
+    preprocessor = create_numpy_preprocessor(model._preprocessor_name)
+    assert model._feature_frames(10) == (2 if version == "v2" else 9)
+    for ms in (100, 109, 110, 1009, 1010):
+        samples = ms * 16
+        features, _ = preprocessor(np.zeros((2, samples), np.float32), np.full(2, samples, np.int64))
+        frames = features.shape[2]
+        if isinstance(model, GigaamV2Ctc):
+            expected = f"features:2x64x{frames},feature_lengths:2"
+        else:
+            expected = f"audio_signal:2x64x{frames},length:2"
+            if isinstance(model, GigaamMultilingualV2Rnnt):
+                expected += ",language_vector:2x32"
+        assert model._encoder_shapes(batch=2, waveform_len_ms=ms) == expected
 
 
 def test_scaled_preprocessor() -> None:
