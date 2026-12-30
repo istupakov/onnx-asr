@@ -11,6 +11,7 @@ import onnx
 import torch
 from funasr import AutoModel  # type: ignore[import-not-found]
 from funasr.models.sense_voice.model import EncoderLayerSANM  # type: ignore[import-not-found]
+from huggingface_hub import snapshot_download
 
 
 class SenseVoiceASR:
@@ -18,6 +19,11 @@ class SenseVoiceASR:
 
     def __init__(self, model: str | Path, device: str = "cpu"):
         """Load a local SenseVoiceSmall checkpoint directory or a Hugging Face model ID."""
+        if not Path(model).is_dir():
+            model = snapshot_download(
+                str(model),
+                allow_patterns=["configuration.json", "config.yaml", "model.pt", "am.mvn", "*.bpe.model"],
+            )
         self.model, config = AutoModel.build_model(
             model=str(model),
             hub="hf",

@@ -3,12 +3,11 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import torch
 from huggingface_hub import snapshot_download
 from transformers import AutoProcessor, Qwen3ASRForConditionalGeneration, Qwen3ASRForTokenClassification
 from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
-
-from wrappers.qwen_onnx import export_qwen_aligner, export_qwen_decoder, export_qwen_encoder
 
 
 def _resolve_model_path(model_name: str | Path) -> Path:
@@ -26,13 +25,26 @@ def _resolve_model_path(model_name: str | Path) -> Path:
 class QwenASR:
     """Qwen3-ASR from a Transformers checkpoint directory or Hugging Face model ID."""
 
-    def __init__(self, model_name: str | Path):
+    def __init__(self, model_name: str | Path, device: str = "cpu"):
         """Load the processor and FP32 model from the same snapshot."""
         root = _resolve_model_path(model_name)
         self.processor = AutoProcessor.from_pretrained(root)  # type: ignore[no-untyped-call, unused-ignore]
-        self.model = Qwen3ASRForConditionalGeneration.from_pretrained(
-            root, dtype=torch.float32, attn_implementation="sdpa", use_kernels=False
+        self.model = (
+            Qwen3ASRForConditionalGeneration.from_pretrained(
+                root, dtype=torch.float32, attn_implementation="sdpa", use_kernels=False
+            )
+            .to(device)
+            .eval()
         )
+
+    def transcribe(self, audio: np.ndarray, language: str, *, max_new_tokens: int) -> str:
+        """Decode only the continuation of the language-specific prompt."""
+        inputs = self.processor.apply_transcription_request(audio, language=language, return_tensors="pt")
+        with torch.inference_mode():
+            ids = self.model.generate(
+                **inputs.to(self.model.device), do_sample=False, num_beams=1, max_new_tokens=max_new_tokens
+            )
+        return str(self.processor.decode(ids[0, inputs["input_ids"].shape[1] :], skip_special_tokens=True))
 
     def _prompt_ids(self, language: str | None = None) -> list[int]:
         # With tokenize=False the processor renders a single audio placeholder without reading audio.
@@ -78,6 +90,8 @@ class QwenASR:
 
     def export(self, path: str | Path) -> None:
         """Write the FP32 encoder and decoder, base BPE vocabulary and runtime configuration."""
+        from wrappers.qwen_onnx import export_qwen_decoder, export_qwen_encoder  # noqa: PLC0415
+
         path = Path(path)
         config = self._config()
         vocab = self.processor.tokenizer.backend_tokenizer.get_vocab(with_added_tokens=False)
@@ -117,6 +131,8 @@ class QwenForcedAligner:
 
     def export(self, path: str | Path) -> None:
         """Write the combined FP32 graph, external weights and alignment configuration."""
+        from wrappers.qwen_onnx import export_qwen_aligner  # noqa: PLC0415
+
         path = Path(path)
         config = self._config()
         with torch.no_grad():
