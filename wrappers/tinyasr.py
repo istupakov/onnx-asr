@@ -25,7 +25,7 @@ _MODULES = ("scaling", "encoder_interface", "subsampling", "zipformer", "decoder
 
 
 @contextmanager
-def _load_modules(source: Path) -> Iterator[ModuleType]:
+def _load_modules(source: Path, *, for_export: bool = False) -> Iterator[ModuleType]:
     """Import the pinned training code with PyTorch equivalents for Icefall and k2 inference calls."""
     with TemporaryDirectory(prefix="tinyasr_") as tmp:
         package = ModuleType(Path(tmp).name)
@@ -46,6 +46,24 @@ def _load_modules(source: Path) -> Iterator[ModuleType]:
                 .replace("k2.swoosh_l_forward(", "SwooshLForward(")
                 .replace("k2.swoosh_r_forward(", "SwooshRForward(")
             )
+            # Pad then slice instead of exporting If nodes for dynamic TensorRT profiles.
+            if for_export and name == "scaling_converter":
+                start = code.index("        if seq_len < self.kernel_size:")
+                end = code.index("        chunk_scale =", start)
+                scale = """
+        pad = left_edge.new_zeros((num_channels, seq_len))
+        left_edge = torch.cat((left_edge, pad), dim=1)[:, :seq_len]
+        right_edge = torch.cat((pad, right_edge), dim=1)[:, self.kernel_size:]
+"""
+                code = code[:start] + scale + code[end:]
+            if for_export and name == "zipformer":
+                start = code.index("        pad = d_seq_len * ds - seq_len")
+                end = code.index("        src = src.reshape(d_seq_len", start)
+                padding = """
+        extra = src[-1:].expand(ds - 1, batch_size, in_channels)
+        src = torch.cat((src, extra), dim=0)[:d_seq_len * ds]
+"""
+                code = code[:start] + padding + code[end:]
             (Path(tmp) / f"{name}.py").write_text(code, encoding="utf-8")
 
         sys.modules[package.__name__] = package
@@ -97,7 +115,7 @@ class TinyAsr(nn.Module):
             weights["joiner.duration_linear.weight"].shape[0] if "joiner.duration_linear.weight" in weights else 0
         )
         self.tdt = bool(durations)
-        with _load_modules(source) as modules:
+        with _load_modules(source, for_export=_for_export) as modules:
             self.lang_embed = nn.Embedding(*weights["lang_embed.weight"].shape)
             self.encoder_embed = modules.subsampling.Conv2dSubsampling(80, self.lang_embed.embedding_dim)
             self.encoder = modules.zipformer.Zipformer2(
@@ -129,6 +147,8 @@ class TinyAsr(nn.Module):
             "shared_vocab_size": cfg["shared"],
             "language_vocab_size": cfg["lang_size"],
             "context_size": cfg["context"],
+            "joiner_hidden_size": cfg["joiner_dim"],
+            "decoder_hidden_size": lstm_hidden,
             "blank_idx": cfg["blank"],
             "eou_idx": 12,
             "subsampling_factor": 4,
@@ -287,6 +307,24 @@ def export(path: str | Path, model: str = "en-ru-uk") -> None:
             opset_version=18,
             dynamo=False,
         )
+        if name == "encoder":
+            # Attention restores explicit dimensions after gather. TensorRT must not interpret zeros
+            # as placeholders for dimensions of the flattened input on short utterances.
+            encoder = onnx.load(filename)
+            nodes = encoder.graph.node
+            gathered = {n.output[0] for n in nodes if n.op_type == "GatherElements" and "/self_attn_weights/" in n.name}
+            updated = 0
+            for node in nodes:
+                if node.op_type == "Reshape" and node.input[0] in gathered:
+                    for attr in node.attribute:
+                        if attr.name == "allowzero":
+                            attr.i = 1
+                            updated += 1
+            expected = sum(asr.encoder.num_encoder_layers)
+            if updated != expected:
+                msg = f"Expected to set allowzero on {expected} TinyASR attention reshapes, updated {updated}"
+                raise ValueError(msg)
+            onnx.save(encoder, filename)
         onnx.checker.check_model(str(filename), full_check=True)
 
     export_graph(
@@ -297,8 +335,8 @@ def export(path: str | Path, model: str = "en-ru-uk") -> None:
         ["encoder_out", "encoder_out_lens"],
     )
     tokens = torch.zeros(1, asr.config["context_size"], dtype=torch.long)
-    if asr.decoder.lstm_hidden:
-        state = torch.zeros(1, 1, asr.decoder.lstm_hidden)
+    if hidden := asr.config["decoder_hidden_size"]:
+        state = torch.zeros(1, 1, hidden)
         export_graph(
             "decoder",
             Decoder(asr),
@@ -309,7 +347,7 @@ def export(path: str | Path, model: str = "en-ru-uk") -> None:
     else:
         export_graph("decoder", Decoder(asr), (tokens,), ["tokens"], ["decoder_out"])
 
-    projected = torch.zeros(1, asr.joiner.encoder_proj.out_features)
+    projected = torch.zeros(1, asr.config["joiner_hidden_size"])
     export_graph(
         "joiner",
         Joiner(asr),

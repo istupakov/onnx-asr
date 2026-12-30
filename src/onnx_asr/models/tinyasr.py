@@ -23,6 +23,8 @@ class _TinyAsrConfig(AsrConfig):
     first_block_all: NotRequired[bool]
     language_characters: NotRequired[dict[str, str]]
     context_size: int
+    joiner_hidden_size: int
+    decoder_hidden_size: int
     blank_idx: int
     eou_idx: int
     subsampling_factor: int
@@ -78,17 +80,41 @@ class TinyAsr(_AsrWithTransducerDecoding[_State]):
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._encoder = create_onnx_session(model_files.paths["encoder"], onnx_options)
-        self._decoder = create_onnx_session(model_files.paths["decoder"], self.decoder_config)
-        self._joiner = create_onnx_session(model_files.paths["joiner"], self.decoder_config)
-        self._state_shape = next(
-            ((x.shape[0], 1, x.shape[2]) for x in self._decoder.get_inputs() if x.name == "h"), None
+        hidden = self.config["decoder_hidden_size"]
+        self._state_shape = (1, 1, hidden) if hidden else None
+        self._encoder = create_onnx_session(
+            model_files.paths["encoder"], onnx_options, transform_shapes=self._encoder_shapes
+        )
+        self._decoder = create_onnx_session(
+            model_files.paths["decoder"], self.decoder_config, transform_shapes=self._decoder_shapes
+        )
+        self._joiner = create_onnx_session(
+            model_files.paths["joiner"], self.decoder_config, transform_shapes=self._joiner_shapes
         )
         self._blank_idx = self.config["blank_idx"]
         tokens = json.loads(model_files.paths["tokens"].read_text(encoding="utf-8"))
         self._vocab = {i: token.replace("▁", " ") for i, token in enumerate(tokens)}
         self._vocab_size = len(tokens)
         self._masks = _language_masks(tokens, self.config)
+
+    @staticmethod
+    def _encoder_shapes(batch: int, waveform_len_ms: int) -> str:
+        # Kaldi rounds to the nearest 10 ms. The 100 ms ASR minimum gives ten frames.
+        frames = max(10, (waveform_len_ms + 5) // 10)
+        return f"features:{batch}x{frames}x80,features_lens:{batch},language_id:{batch}"
+
+    def _decoder_shapes(self, batch: int, point: str, **_kwargs: int) -> str:
+        batch = 1 if point == "min" else batch
+        shapes = f"tokens:{batch}x{self.config['context_size']}"
+        if hidden := self.config["decoder_hidden_size"]:
+            state = f"1x{batch}x{hidden}"
+            shapes += f",h:{state},c:{state}"
+        return shapes
+
+    def _joiner_shapes(self, batch: int, point: str, **_kwargs: int) -> str:
+        batch = 1 if point == "min" else batch
+        dim = self.config["joiner_hidden_size"]
+        return f"encoder_out:{batch}x{dim},decoder_out:{batch}x{dim}"
 
     @property
     def _subsampling_factor(self) -> int:
