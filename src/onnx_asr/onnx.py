@@ -232,7 +232,12 @@ def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
     """Get onnxruntime device type and id from session."""
     if hasattr(session, "get_output_memory_infos"):
         info = session.get_output_memory_infos()[0]
-        return info.name.lower(), info.device_id
+        # Plugin allocator names can differ from the device types accepted by IO binding.
+        name = info.name.lower()
+        device_type = {"webgpu_buf": "webgpu", "tensorrtrtx": "cuda"}.get(name, name)
+        if device_type in {"cuda", "dml", "cann", "webgpu"}:
+            return device_type, info.device_id
+        return "cpu", 0
 
     provider = session.get_providers()[0]
     match provider:
