@@ -40,6 +40,12 @@ class _GigaamV2(_AsrWithDecoding):
         version = self.config.get("version", "v2")
         return f"gigaam_{version}" if version != "v3" else "gigaam_v4"
 
+    def _feature_frames(self, waveform_len_ms: int) -> int:
+        # v2 centers the STFT. v3/v4 keep only complete 20 ms windows with a 10 ms hop.
+        hops = waveform_len_ms // 10
+        # The 100 ms ASR minimum gives nine frames and avoids ambiguous zero dimensions in TensorRT.
+        return hops + 1 if self._preprocessor_name == "gigaam_v2" else max(9, hops - 1)
+
     @property
     def _subsampling_factor(self) -> int:
         return self.config.get("subsampling_factor", 4)
@@ -60,8 +66,8 @@ class GigaamV2Ctc(_AsrWithCtcDecoding, _GigaamV2):
             model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
         )
 
-    def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
-        return "features:{batch}x64x{len},feature_lengths:{batch}".format(len=waveform_len_ms // 10, **kwargs)
+    def _encoder_shapes(self, batch: int, waveform_len_ms: int) -> str:
+        return f"features:{batch}x64x{self._feature_frames(waveform_len_ms)},feature_lengths:{batch}"
 
     def _encode(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
@@ -140,8 +146,8 @@ class GigaamV2Rnnt(_AsrWithTransducerDecoding[_STATE_TYPE], _GigaamV2):
     def _max_tokens_per_step(self) -> int:
         return self.config.get("max_tokens_per_step", 3)
 
-    def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
-        return "audio_signal:{batch}x64x{len},length:{batch}".format(len=waveform_len_ms // 10, **kwargs)
+    def _encoder_shapes(self, batch: int, waveform_len_ms: int) -> str:
+        return f"audio_signal:{batch}x64x{self._feature_frames(waveform_len_ms)},length:{batch}"
 
     def _encoder_inputs(
         self, features: npt.NDArray[np.float32], features_lens: npt.NDArray[np.int64], /, **kwargs: object | None
@@ -207,10 +213,9 @@ class GigaamMultilingualV2Rnnt(GigaamV2Rnnt):
         self._language_vectors = {code: vectors[slot] for code, slot in self.config["language_slots"].items()}
         self._default_language = self.config.get("default_language", "auto")
 
-    def _encoder_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
-        return super()._encoder_shapes(waveform_len_ms, **kwargs) + ",language_vector:{batch}x{size}".format(
-            size=self.LANGUAGE_VECTOR_SIZE, **kwargs
-        )
+    def _encoder_shapes(self, batch: int, waveform_len_ms: int) -> str:
+        shapes = super()._encoder_shapes(batch, waveform_len_ms)
+        return f"{shapes},language_vector:{batch}x{self.LANGUAGE_VECTOR_SIZE}"
 
     def recognize_batch(
         self, waveforms: npt.NDArray[np.float32], waveforms_len: npt.NDArray[np.int64], /, **kwargs: object | None

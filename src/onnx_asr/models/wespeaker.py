@@ -30,8 +30,16 @@ class WespeakerEmbeddings(SpeakerEmbedding):
 
         """
         self.model_info = self.get_model_info(model_files)
-        self._model = create_onnx_session(model_files.paths["model"], onnx_options)
+        self._model = create_onnx_session(
+            model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
+        )
         self._preprocessor = preprocessor_factory("kaldi_hamming")
+
+    @staticmethod
+    def _encoder_shapes(batch: int, waveform_len_ms: int) -> str:
+        # ResNet34 needs nine Kaldi frames to retain two time steps for variance pooling.
+        frames = max(9, 1 + (waveform_len_ms - 25) // 10)
+        return f"feats:{batch}x{frames}x80"
 
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:

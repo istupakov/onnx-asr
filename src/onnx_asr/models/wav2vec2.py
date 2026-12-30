@@ -29,7 +29,15 @@ class Wav2Vec2Ctc(_AsrWithCtcDecoding):
         decoder_config: OnnxSessionOptions | None = None,
     ):
         super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
-        self._model = create_onnx_session(model_files.paths["model"], onnx_options)
+        self._model = create_onnx_session(
+            model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
+        )
+
+    @staticmethod
+    def _encoder_shapes(batch: int, waveform_len_ms: int) -> str:
+        # The standard Wav2Vec2 convolution stack needs 400 samples for its first frame.
+        samples = max(400, waveform_len_ms * 16)
+        return f"input_values:{batch}x{samples},input_lengths:{batch}"
 
     @property
     def _preprocessor_name(self) -> str:
