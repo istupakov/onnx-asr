@@ -1,5 +1,7 @@
 # Benchmarks
 
+See the [benchmark runner guide](https://github.com/istupakov/onnx-asr/tree/main/benchmarks) to run your own benchmarks.
+
 ## Hardware
 
 1. x64 tests were run on a PC with an AMD Ryzen™ 7 9800X3D processor.
@@ -20,9 +22,6 @@ $$\text{RTFx} = \frac{\text{Audio Duration}}{\text{Processing Time}}$$
 For example, an RTFx of 10 means the model can process 10 seconds of audio in 1 second.
 
 ## Russian ASR models
-Notebook with benchmark code - [benchmark-ru](https://github.com/istupakov/onnx-asr/blob/main/examples/benchmark-ru.ipynb)
-
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/istupakov/onnx-asr/blob/main/examples/benchmark-ru.ipynb)
 
 ### CPU Benchmarks (`CPUExecutionProvider`)
 
@@ -85,9 +84,6 @@ Notebook with benchmark code - [benchmark-ru](https://github.com/istupakov/onnx-
 
 ## English ASR models
 
-Notebook with benchmark code - [benchmark-en](https://github.com/istupakov/onnx-asr/blob/main/examples/benchmark-en.ipynb)
-
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/istupakov/onnx-asr/blob/main/examples/benchmark-en.ipynb)
 
 
 ### CPU Benchmarks (`CPUExecutionProvider`)

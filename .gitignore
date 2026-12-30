@@ -20,6 +20,8 @@ site/
 *.onnx
 *.npz
 /models/
+/experiments/
+/benchmarks/results/
 
 .env
 /*.ipynb
