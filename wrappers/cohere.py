@@ -11,7 +11,6 @@ from huggingface_hub import snapshot_download
 from transformers import AutoProcessor, CohereAsrV2ForConditionalGeneration
 
 from onnx_asr.asr import AsrModelInfo, TimestampedResult
-from wrappers.cohere_onnx import export_cohere
 
 
 class CohereASR:
@@ -60,6 +59,8 @@ class CohereASR:
 
     def export(self, path: str | Path) -> None:
         """Write both ONNX graphs, model configuration and alignment tables."""
+        from wrappers.cohere_onnx import export_cohere  # noqa: PLC0415
+
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
         cfg = self.model.config
