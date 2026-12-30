@@ -19,6 +19,8 @@ def _config(languages: list[str], *, rnnt: bool = False) -> _TinyAsrConfig:
         "shared_vocab_size": 2,
         "language_vocab_size": 1,
         "context_size": 2,
+        "joiner_hidden_size": 7,
+        "decoder_hidden_size": 0 if rnnt else 3,
         "blank_idx": 0,
         "eou_idx": 1,
         "subsampling_factor": 4,
@@ -26,9 +28,7 @@ def _config(languages: list[str], *, rnnt: bool = False) -> _TinyAsrConfig:
     }
 
 
-def _load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, languages: list[str], *, rnnt: bool = False
-) -> tuple[TextResultsAsrAdapter, Mock, Mock, Mock]:
+def _model_files(tmp_path: Path, languages: list[str], *, rnnt: bool = False) -> Path:
     path = tmp_path / "-".join(languages)
     path.mkdir()
     for graph in ("encoder", "decoder", "joiner"):
@@ -40,13 +40,52 @@ def _load(
     (path / "tokens.json").write_text(
         json.dumps(["<blk>", '"', "▁hi", "▁да", "▁так"][: 2 + len(languages)]), encoding="utf-8"
     )
+    return path
+
+
+def _load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, languages: list[str], *, rnnt: bool = False
+) -> tuple[TextResultsAsrAdapter, Mock, Mock, Mock]:
+    path = _model_files(tmp_path, languages, rnnt=rnnt)
     enc, dec, join = Mock(), Mock(), Mock()
-    dec.get_inputs.return_value = [Mock()]
-    dec.get_inputs.return_value[0].name = "tokens" if rnnt else "h"
-    dec.get_inputs.return_value[0].shape = [1, "batch", 3]
     monkeypatch.setattr("onnx_asr.models.tinyasr.create_onnx_session", Mock(side_effect=[enc, dec, join]))
     model = onnx_asr.load_model(path=path, preprocessor_config={"use_numpy_preprocessors": True})
     return model, enc, dec, join
+
+
+@pytest.mark.parametrize(
+    ("provider", "prefix"),
+    [("TensorrtExecutionProvider", "trt"), ("NvTensorRTRTXExecutionProvider", "nv")],
+)
+@pytest.mark.parametrize("rnnt", [False, True])
+def test_profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, prefix: str, rnnt: bool) -> None:
+    path = _model_files(tmp_path, ["en", "ru", "uk"], rnnt=rnnt)
+    factory = Mock()
+    monkeypatch.setattr("onnxruntime.InferenceSession", factory)
+    onnx_asr.load_model(
+        path=path,
+        providers=[provider],
+        preprocessor_config={"use_numpy_preprocessors": True},
+        tensorrt_profile={
+            "min": {"batch": 2},
+            "opt": {"batch": 3, "waveform_len_ms": 1005},
+            "max": {"batch": 4, "waveform_len_ms": 34000},
+        },
+    )
+    profiles = {
+        call.args[0].stem: call.kwargs["provider_options"][0]
+        for call in factory.call_args_list
+        if isinstance(call.args[0], Path)
+    }
+    encoder = profiles["encoder"]
+    assert encoder[f"{prefix}_profile_min_shapes"] == "features:2x10x80,features_lens:2,language_id:2"
+    assert encoder[f"{prefix}_profile_opt_shapes"] == "features:3x101x80,features_lens:3,language_id:3"
+    assert encoder[f"{prefix}_profile_max_shapes"] == "features:4x3400x80,features_lens:4,language_id:4"
+    for point, batch in (("min", 1), ("opt", 3), ("max", 4)):
+        key = f"{prefix}_profile_{point}_shapes"
+        state = "" if rnnt else f",h:1x{batch}x3,c:1x{batch}x3"
+        assert profiles["decoder"][key] == f"tokens:{batch}x2{state}"
+        assert profiles["joiner"][key] == f"encoder_out:{batch}x7,decoder_out:{batch}x7"
 
 
 def test_audio_duration_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
