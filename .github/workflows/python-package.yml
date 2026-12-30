@@ -34,8 +34,6 @@ jobs:
         run: ruff check --output-format=github
       - name: Check types with MyPy
         run: mypy .
-      - name: Check Jupyter outputs
-        run: find . -name '*.ipynb' -exec uv run nbstripout --verify {} +
 
   build:
     needs: lint

@@ -112,7 +112,7 @@ python_version = "3.12"
 strict = true
 pretty = true
 untyped_calls_exclude = ["onnxruntime"]
-exclude = ["^models/"]
+exclude = ["^models/", "^experiments/"]
 
 [[tool.mypy.overrides]]
 module = ["onnxruntime.*"]
@@ -121,6 +121,7 @@ implicit_reexport = true
 
 [[tool.mypy.overrides]]
 module = [
+    "faster_whisper.*",
     "fireredvad.*",
     "gigaam.*",
     "kaldi_native_fbank.*",

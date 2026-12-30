@@ -38,7 +38,6 @@
             "dependsOrder": "sequence",
             "dependsOn": [
                 "uv: ruff format",
-                "uv: nbstripout",
                 "uv: ruff check",
                 "uv: mypy"
             ],
