@@ -91,6 +91,15 @@ def _fp32_nodes(model: onnx.ModelProto, source: Path, kind: str) -> list[str]:
     return blocked
 
 
+def _pack_cohere_kernels(graph: onnx.GraphProto) -> None:
+    """Pack Conv kernels in FP16 only when ORT casts them back to FP32 before use."""
+    kernels = {n.input[1] for n in graph.node if n.op_type == "Conv"}
+    weights = {n.input[0] for n in graph.node if n.op_type == "Cast" and n.output[0] in kernels}
+    for w in graph.initializer:
+        if w.name in weights and w.data_type == onnx.TensorProto.FLOAT:
+            w.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(w).astype(np.float16), w.name))
+
+
 def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
     """Convert to mixed FP16 while preserving the runtime interface."""
     kind = _precision_kind(kind)
@@ -112,7 +121,7 @@ def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
         keep_io_types=_FP32_IO.get(kind, True),
         disable_shape_infer=True,
         op_block_list=DEFAULT_OP_BLOCK_LIST
-        if kind in ("whisper-ort", "cohere-transcribe-2", "qwen3-asr")
+        if kind in ("whisper-ort", "qwen3-asr")
         else [*DEFAULT_OP_BLOCK_LIST, "Conv"],
         node_block_list=blocked,
     )
@@ -125,6 +134,8 @@ def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
         graph.remove_cascaded_cast_nodes()
         graph.remove_useless_cast_nodes()
     graph.topological_sort()
+    if kind == "cohere-transcribe-2" and source.name == "encoder-model.onnx":
+        _pack_cohere_kernels(model.graph)
     # ORT marks some initializers as FP16 even when blocked operators keep FP32 weights.
     weights = {w.name: w.data_type for w in model.graph.initializer}
     for value in model.graph.value_info:
