@@ -99,6 +99,7 @@ and [word-level timestamps](usage.md#timestamps-and-log-probabilities).
 
 | Model ID | Original model | Languages | ONNX exports | License |
 |---|---|---|---|---|
+| [`istupakov/cohere-transcribe-2.0-onnx`](https://huggingface.co/istupakov/cohere-transcribe-2.0-onnx) | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | [14 languages](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | **FP32** (default), `int8`, `fp16` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [`istupakov/cohere-transcribe-2.0-nano-onnx`](https://huggingface.co/istupakov/cohere-transcribe-2.0-nano-onnx) | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | [14 languages](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | **FP32** (default), `int8`, `fp16` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 
 ### Qwen3-ASR
