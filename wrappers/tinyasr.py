@@ -78,11 +78,11 @@ def _load_modules(source: Path, *, for_export: bool = False) -> Iterator[ModuleT
 
 
 def _load_checkpoint(model: str) -> tuple[Path, Path, dict[str, torch.Tensor]]:
-    if model not in ("en-ru-uk", "en-es-it-pt", "fr-de"):
+    if model not in ("en-ru-uk", "en-es-it-pt", "fr-de", "zh"):
         msg = f"Unsupported TinyASR checkpoint: {model}"
         raise ValueError(msg)
     checkpoint = f"checkpoints/float32/{model}"
-    filename = "model.dequantized.safetensors" if model == "fr-de" else "model.safetensors"
+    filename = "model.dequantized.safetensors" if model in ("fr-de", "zh") else "model.safetensors"
     files = ["config.json", "tokens.json", filename]
     root = Path(
         snapshot_download(
