@@ -1,120 +1,131 @@
 # Benchmarks
 
-See the [benchmark runner guide](https://github.com/istupakov/onnx-asr/tree/main/benchmarks) to run your own benchmarks.
+**RTFx** measures seconds of audio processed per second of inference. Higher is faster.
+All tests used [FLEURS](https://huggingface.co/datasets/istupakov/onnx-asr-benchmarks) English and Russian recordings with batch size 1.
+See [Comparison with Other Implementations](comparison.md) for accuracy.
 
-## Hardware
+??? info "Methodology and reproducibility"
 
-1. x64 tests were run on a PC with an AMD Ryzen™ 7 9800X3D processor.
-2. Arm tests were run on an Orange Pi Zero 3 with a Cortex-A53 processor.
-3. RTX tests were run on a PC with NVIDIA GeForce RTX 5070 Ti GPU.
-4. T4 tests were run in Google Colab on NVIDIA T4 GPU.
+    RTFx includes preprocessing and decoding. It excludes model loading, audio loading, resampling and warm-up.
+    Sample sizes vary by device, which can affect comparisons.
 
-## Metrics
+    - **RTX 5070 Ti (CUDA)** used the full test splits (647 EN, 775 RU).
+    - **Ryzen** used the full splits except for Canary 1B v2, Cohere Transcribe 2 (full model),
+      Qwen3-ASR, Whisper Large v3 Turbo, Podlodka Turbo, Lite Whisper and CrisperWhisper,
+      which used the first 100 recordings.
+    - **Orange Pi** used the first 100 recordings per language.
+    - **T4, TensorRT and WebGPU** used the same 100 recordings per language, sampled by duration
+      with seed 42 (`--quick`).
 
-**Inverse Real-Time Factor (RTFx)** measures how fast an ASR system processes audio relative to its duration.
+    After duration filtering, Vosk Small used 744 recordings on Ryzen and RTX CUDA, 93 on Orange Pi
+    and 96 on T4 and WebGPU. Podlodka Turbo used 99 on Ryzen and 774 on RTX CUDA.
 
-$$\text{RTFx} = \frac{\text{Audio Duration}}{\text{Processing Time}}$$
+    See the [runner guide](https://github.com/istupakov/onnx-asr/tree/main/benchmarks) and
+    [published results](https://huggingface.co/datasets/istupakov/onnx-asr-benchmarks/tree/main/results)
+    for commands, settings and raw timings.
 
-- **RTFx > 1**: Processing faster than real-time (audio duration is longer than processing time)
-- **RTFx = 1**: Real-time processing (audio duration equals processing time)
-- **RTFx < 1**: Processing slower than real-time
+## CPU
 
-For example, an RTFx of 10 means the model can process 10 seconds of audio in 1 second.
+AMD Ryzen 7 9800X3D (8 threads) and Orange Pi Zero 3 with Arm Cortex-A53 (4 threads).
+Quantized models use INT8 unless marked otherwise.
 
-## Russian ASR models
+| Model | Lang | Ryzen FP32 | Ryzen quantized | Orange Pi quantized |
+| --- | --- | ---: | ---: | ---: |
+| Parakeet CTC 0.6B | EN | 41.3 | 75.1 | — |
+| Parakeet TDT 0.6B v2 | EN | 36.8 | 62.0 | — |
+| Parakeet TDT 0.6B v3 | EN | 36.3 | 61.6 | 1.19 |
+| Canary 180M Flash | EN | 23.8 | 59.3 | 1.91 |
+| Canary 1B v2 | EN | 11.6 | 27.4 | — |
+| FastConformer RU CTC | RU | 129 | 162 | 4.92 |
+| FastConformer RU RNN-T | RU | 90.0 | 111 | — |
+| GigaAM v4 CTC | RU | 73.5 | 126 | 2.30 |
+| GigaAM v4 RNN-T | RU | 55.6 | 86.7 | 1.93 |
+| GigaAM v4 E2E CTC | RU | 73.2 | 126 | — |
+| GigaAM v4 E2E RNN-T | RU | 55.1 | 86.9 | — |
+| GigaAM v3 CTC | RU | 67.5 | 89.6 | — |
+| GigaAM v3 RNN-T | RU | 53.3 | 68.5 | — |
+| GigaAM v3 E2E CTC | RU | 67.1 | 89.1 | — |
+| GigaAM v3 E2E RNN-T | RU | 51.9 | 67.4 | — |
+| GigaAM Multilingual CTC | RU | 60.6 | 78.3 | — |
+| GigaAM Multilingual Large CTC | RU | 24.5 | 39.1 | — |
+| GigaAM Multilingual v2 RNN-T | RU | 24.0 | 50.5 | — |
+| GigaAM Multilingual v2 E2E RNN-T | RU | 23.8 | 49.1 | — |
+| Whisper Base | EN | 40.5 | 84.7 | 1.41 |
+| Whisper Base (community, UINT8) | EN | 33.7 | 33.5 | 0.930 |
+| Whisper Large v3 Turbo (UINT8) | EN | 3.49 | 4.35 | — |
+| Podlodka Turbo (UINT8) | RU | 3.77 | 4.45 | — |
+| Lite Whisper Large v3 Turbo | EN | 4.45 | — | — |
+| CrisperWhisper 2.0 Turbo (UINT8) | EN | 3.39 | 4.55 | — |
+| Qwen3-ASR 0.6B | EN | 5.81 | 13.5 | — |
+| Cohere Transcribe 2 Nano | EN | 24.8 | 44.3 | 1.11 |
+| Cohere Transcribe 2 | EN | 10.2 | 17.9 | — |
+| SenseVoiceSmall | EN | 69.2 | 106 | 2.31 |
+| TinyASR | RU | 80.0 | 89.7 | 3.42 |
+| TinyASR (INT4) | RU | — | 83.0 | 3.01 |
+| Vosk RU | RU | 94.9 | 106 | 3.83 |
+| Vosk Small RU | RU | 110 | 117 | 5.08 |
+| T-one (mixed) | RU | — | 35.4 | 1.31 |
 
-### CPU Benchmarks (`CPUExecutionProvider`)
+## CUDA
 
-| Model                     | x64 RTFx | x64 RTFx (int8) | Arm RTFx (int8) |
-|---------------------------|----------|-----------------|-----------------|
-| GigaAM v2 CTC             | 53.0     | 16.7            | 0.8             |
-| GigaAM v2 RNN-T           | 39.7     | 15.9            | 0.8             |
-| GigaAM v3 CTC             | 58.8     | 52.2            | 1.6             |
-| GigaAM v3 RNN-T           | 42.6     | 42.8            | 1.5             |
-| GigaAM v3 E2E CTC         | 59.0     | 52.2            | 1.6             |
-| GigaAM v3 E2E RNN-T       | 41.9     | 42.5            | 1.5             |
-| Nemo FastConformer CTC    | 90.8     | 70.6            | 4.1             |
-| Nemo FastConformer RNN-T  | 57.2     | 54.2            | 3.3             |
-| Nemo Parakeet TDT 0.6B V3 | 33.4     | 30.5            | 1.1             |
-| Nemo Canary 1B V2         | 7.7      | 14.4            | N/A             |
-| T-Tech T-one              | 26.3     | N/A             | 1.3[^1]         |
-| Vosk 0.52 small           | 72.6     | 83.5            | 6.2             |
-| Vosk 0.54                 | 62.1     | 70.5            | 4.5             |
-| Whisper base              | 23.7     | 51.6            | 0.9             |
-| Whisper large-v3-turbo    | 2.9      | 3.9             | N/A             |
+NVIDIA GeForce RTX 5070 Ti and NVIDIA Tesla T4.
 
-[^1]: With default precision.
+| Model | Lang | RTX FP32 | RTX FP16 | T4 FP32 | T4 FP16 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Parakeet CTC 0.6B | EN | 295 | 290 | — | — |
+| Parakeet TDT 0.6B v2 | EN | 142 | 141 | — | — |
+| Parakeet TDT 0.6B v3 | EN | 148 | 146 | 45.8 | 45.3 |
+| Canary 180M Flash | EN | 76.5 | 79.8 | 36.3 | 39.2 |
+| Canary 1B v2 | EN | 54.6 | 56.9 | 24.8 | 28.8 |
+| FastConformer RU CTC | RU | 417 | 409 | 52.6 | 59.9 |
+| FastConformer RU RNN-T | RU | 89.6 | 90.0 | — | — |
+| GigaAM v4 CTC | RU | 704 | 788 | 271 | 572 |
+| GigaAM v4 RNN-T | RU | 130 | 131 | 83.8 | 89.5 |
+| GigaAM v4 E2E CTC | RU | 703 | 805 | — | — |
+| GigaAM v4 E2E RNN-T | RU | 125 | 130 | — | — |
+| GigaAM v3 CTC | RU | 531 | — | — | — |
+| GigaAM v3 RNN-T | RU | 82.3 | — | — | — |
+| GigaAM v3 E2E CTC | RU | 537 | — | — | — |
+| GigaAM v3 E2E RNN-T | RU | 118 | — | — | — |
+| GigaAM Multilingual CTC | RU | 432 | — | — | — |
+| GigaAM Multilingual Large CTC | RU | 329 | — | — | — |
+| GigaAM Multilingual v2 RNN-T | RU | 99.1 | 105 | — | — |
+| GigaAM Multilingual v2 E2E RNN-T | RU | 101 | 107 | — | — |
+| Whisper Base | EN | 125 | 169 | 79.3 | 169 |
+| Whisper Base (community) | EN | 128 | 126 | 72.3 | 82.6 |
+| Whisper Large v3 Turbo | EN | 64.3 | 95.4 | 11.3 | 30.5 |
+| Podlodka Turbo | RU | 58.2 | 76.3 | — | — |
+| Lite Whisper Large v3 Turbo | EN | 68.5 | 100 | — | — |
+| CrisperWhisper 2.0 Turbo | EN | 61.9 | — | — | — |
+| Qwen3-ASR 0.6B | EN | 31.5 | 35.3 | 19.2 | 25.4 |
+| Cohere Transcribe 2 Nano | EN | 80.7 | 81.1 | 43.5 | 46.0 |
+| Cohere Transcribe 2 | EN | 48.0 | 48.3 | — | — |
+| SenseVoiceSmall | EN | 492 | 495 | 213 | 235 |
+| TinyASR | RU | 160 | 161 | 99.2 | 92.0 |
+| Vosk RU | RU | 216 | — | 114 | — |
+| Vosk Small RU | RU | 231 | — | 126 | — |
 
-### CUDA Benchmarks (`CUDAExecutionProvider`)
+## TensorRT and WebGPU
 
-| Model                      | RTX RTFx  | T4 RTFx  |
-|----------------------------|-----------|----------|
-| GigaAM v2 CTC              | 245.2     | 82.5     |
-| GigaAM v2 RNN-T            | 51.4      | 38.7     |
-| GigaAM v3 CTC              | 240.9     | 83.7     |
-| GigaAM v3 RNN-T            | 50.6      | 39.8     |
-| GigaAM v3 E2E CTC          | 239.6     | 83.8     |
-| GigaAM v3 E2E RNN-T        | 62.5      | 45.9     |
-| Nemo FastConformer CTC     | 77.8      | 77.8     |
-| Nemo FastConformer RNN-T   | 41.8      | 42.3     |
-| Nemo Parakeet TDT 0.6B V3  | 74.8      | 44.0     |
-| Nemo Canary 1B V2          | 28.7      | 18.7     |
-| T-Tech T-one               | 13.3      | 14.6     |
-| Vosk 0.52 small            | 149.9     | 119.4    |
-| Vosk 0.54                  | 134.3     | 100.3    |
-| Whisper base               | 66.4      | 57.9     |
-| Whisper large-v3-turbo[^2] | 34.9/49.8 | 7.5/19.8 |
+NVIDIA GeForce RTX 5070 Ti.
 
-[^2]: With `fp32`/`fp16` precision.
+| Model | Lang | TensorRT FP32 | TensorRT FP16 | WebGPU FP32 | WebGPU FP16 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Parakeet TDT 0.6B v3 | EN | 282 | 282 | 65.1 | 66.0 |
+| Canary 180M Flash | EN | 126 | 113 | 28.4 | 36.2 |
+| Canary 1B v2 | EN | 87.1 | 92.6 | —† | —† |
+| FastConformer RU CTC | RU | 1790 | 2000 | 547 | 550 |
+| GigaAM v4 CTC | RU | 1370 | 1370 | 413 | 448 |
+| GigaAM v4 RNN-T | RU | 168 | 169 | 57.1 | 57.3 |
+| Whisper Base | EN | — | — | —† | —† |
+| Whisper Base (community) | EN | — | — | 70.8 | 73.5 |
+| Whisper Large v3 Turbo | EN | — | — | 26.2 | 32.1 |
+| Qwen3-ASR 0.6B | EN | 44.8 | 44.7 | 11.2 | 16.2 |
+| Cohere Transcribe 2 Nano | EN | 160 | 150 | 40.5 | 45.6 |
+| Cohere Transcribe 2 | EN | 85.5 | 77.6 | — | — |
+| SenseVoiceSmall | EN | 731 | 747 | 232 | 271 |
+| TinyASR | RU | 272 | 272 | 76.6 | 77.4 |
+| Vosk RU | RU | — | — | 84.8 | — |
+| Vosk Small RU | RU | — | — | 91.3 | — |
 
-### TensorRT Benchmarks (`TensorrtExecutionProvider`)
-
-| Model                     | RTX RTFx | RTX RTFx (fp16) | T4 RTFx | T4 RTFx (fp16) |
-|---------------------------|----------|-----------------|---------|----------------|
-| GigaAM v2 CTC             | 851.0    | 1373.9          | 182.0   | 646.8          |
-| GigaAM v2 RNN-T           | 124.2    | 129.4           | 82.6    | 93.8           |
-| GigaAM v3 CTC             | 934.3    | 1372.5          | 216.8   | 717.2          |
-| GigaAM v3 RNN-T           | 124.1    | 130.3           | 90.2    | 90.2           |
-| GigaAM v3 E2E CTC         | 931.3    | 1392.8          | 216.9   | 702.6          |
-| GigaAM v3 E2E RNN-T       | 164.7    | 170.1           | 103.3   | 112.4          |
-| Nemo FastConformer CTC    | 1395.1   | 1510.4          | 501.6   | 817.9          |
-| Nemo FastConformer RNN-T  | 162.1    | 160.8           | 119.3   | 119.6          |
-| Nemo Parakeet TDT 0.6B V3 | 252.2    | 278.6           | 82.7    | 189.5          |
-| T-Tech T-one              | 82.3     | N/A             | 42.0    | N/A            |
-
-## English ASR models
-
-
-
-### CPU Benchmarks (`CPUExecutionProvider`)
-
-| Model                     | x64 RTFx | x64 RTFx (int8) | Arm RTFx (int8) |
-|---------------------------|----------|-----------------|-----------------|
-| Nemo Parakeet CTC 0.6B    | 43.2     | 34.8            | 1.1             |
-| Nemo Parakeet RNN-T 0.6B  | 33.5     | 30.2            | 1.0             |
-| Nemo Parakeet TDT 0.6B V2 | 36.8     | 30.5            | 1.1             |
-| Nemo Parakeet TDT 0.6B V3 | 35.4     | 31.4            | 1.0             |
-| Nemo Canary 1B V2         | 8.3      | 14.9            | N/A             |
-| Whisper base              | 31.4     | 61.8            | 1.4             |
-| Whisper large-v3-turbo    | 3.9      | 5.4             | N/A             |
-
-### CUDA Benchmarks (`CUDAExecutionProvider`)
-
-| Model                      | RTX RTFx  | T4 RTFx  |
-|----------------------------|-----------|----------|
-| Nemo Parakeet CTC 0.6B     | 100.5     | 71.7     |
-| Nemo Parakeet RNN-T 0.6B   | 43.1      | 40.2     |
-| Nemo Parakeet TDT 0.6B V2  | 88.7      | 57.6     |
-| Nemo Parakeet TDT 0.6B V3  | 91.4      | 57.5     |
-| Nemo Canary 1B V2          | 35.7      | 21.4     |
-| Whisper base               | 108.2     | 88.9     |
-| Whisper large-v3-turbo[^2] | 54.8/76.0 | 9.2/25.9 |
-
-### TensorRT Benchmarks (`TensorrtExecutionProvider`)
-
-| Model                     | RTX RTFx | RTX RTFx (fp16) | T4 RTFx | T4 RTFx (fp16) |
-|---------------------------|----------|-----------------|---------|----------------|
-| Nemo Parakeet CTC 0.6B    | 794.2    | N/A             | 146.5   | N/A            |
-| Nemo Parakeet RNN-T 0.6B  | 133.0    | N/A             | 70.4    | N/A            |
-| Nemo Parakeet TDT 0.6B V2 | 298.3    | 329.2           | 96.0    | 237.2          |
-| Nemo Parakeet TDT 0.6B V3 | 290.8    | 318.5           | 99.1    | 232.3          |
+† WebGPU failed for Canary 1B v2 and the ONNX Runtime export of Whisper Base in both precisions.
