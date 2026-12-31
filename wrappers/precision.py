@@ -141,15 +141,16 @@ def convert_fp16(source: Path, target: Path, *, kind: str) -> None:
     for value in model.graph.value_info:
         if value.name in weights:
             value.type.tensor_type.elem_type = weights[value.name]
-    # ByteSize() itself can fail above 2 GiB. Leave room for graph metadata.
-    if kind == "qwen3-asr" and sum(len(w.raw_data) for w in model.graph.initializer) >= 2_000_000_000:
-        _save_external(graph.model, target)
-    else:
-        onnx.save(graph.model, target)
+    _save_model(graph.model, target)
 
 
-def _save_external(model: onnx.ModelProto, target: Path) -> None:
-    """Stage both files so repeated conversion never appends to existing weights."""
+def _save_model(model: onnx.ModelProto, target: Path) -> None:
+    """Keep weights external when the converted graph approaches the protobuf size limit."""
+    # ByteSize() on the entire model can fail above 2 GiB. Leave room for graph metadata.
+    if sum(w.ByteSize() for w in model.graph.initializer) < 2_000_000_000:
+        onnx.save(model, target)
+        return
+    # Stage both files so repeated conversion never appends to existing weights.
     with TemporaryDirectory(dir=target.parent) as tmp:
         output = Path(tmp) / target.name
         data = output.with_suffix(".onnx.data")
@@ -399,14 +400,15 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
             quant_pre_process(source, prepared, skip_symbolic_shape=True)
         else:
             prepared = source
-        # The intermediate decoder still contains the FP32 embedding and can exceed 2 GiB.
-        quantized = Path(tmp) / target.name if qwen else target
+        # Both the Qwen decoder and the full Cohere encoder can exceed 2 GiB before compaction.
+        cohere_encoder = kind == "cohere-transcribe-2" and source.stem == "encoder-model"
+        quantized = Path(tmp) / target.name if qwen or cohere_encoder else target
         # Limit signed per-channel weights to avoid saturation on x86 without VNNI.
         # Whisper loses accuracy with reduced-range per-tensor quantization.
         quantize_dynamic(
             prepared,
             quantized,
-            use_external_data_format=qwen and source.stem in ("decoder-model", "alignment-model"),
+            use_external_data_format=cohere_encoder or (qwen and source.stem in ("decoder-model", "alignment-model")),
             op_types_to_quantize=_int8_ops(source, kind),
             nodes_to_exclude=exclude,
             weight_type=QuantType.QUInt8 if is_joint else QuantType.QInt8,
@@ -416,10 +418,10 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
         if qwen:
             _finish_qwen_int8(source, quantized, target)
             return
-    nemo_encoder = kind.startswith("nemo-conformer") and source.stem != "decoder-model"
-    if not nemo_encoder and kind != "cohere-transcribe-2":
-        return
-    model = onnx.load(target)
+        nemo_encoder = kind.startswith("nemo-conformer") and source.stem != "decoder-model"
+        if not nemo_encoder and kind != "cohere-transcribe-2":
+            return
+        model = onnx.load(quantized)
     _restore_projections(model, weight_only)
     if kind == "nemo-conformer-aed":
         # SkipLayerNormalization fusion helps Canary 180M (width 512) but hurts v2.
@@ -427,7 +429,7 @@ def convert_int8(source: Path, target: Path, *, kind: str) -> None:
             del model.graph.value_info[:]
     else:
         _compact_weights(model.graph)
-    onnx.save(model, target)
+    _save_model(model, target)
 
 
 def _pack_int4(weight: onnx.TensorProto, block_size: int) -> tuple[onnx.TensorProto, onnx.TensorProto]:

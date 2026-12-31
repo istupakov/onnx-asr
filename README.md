@@ -34,9 +34,13 @@ Key features of **onnx-asr** include:
 
 ### Model Highlights
 
-* NeMo: **Parakeet [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) (En) / [v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (Multilingual)**, **Canary [v1](https://huggingface.co/istupakov/canary-1b-flash-onnx)/[v2](https://huggingface.co/istupakov/canary-1b-v2-onnx) (Multilingual)**
-* GigaAM: **GigaAM [v2](https://huggingface.co/istupakov/gigaam-v2-onnx)/[v3](https://huggingface.co/istupakov/gigaam-v3-onnx)/[v4](https://huggingface.co/istupakov/gigaam-v4-onnx) (Ru)**, **GigaAM Multilingual [v1](https://huggingface.co/istupakov/gigaam-multilingual-ctc-onnx)/[v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)**
-* [Community Parakeet adaptations](https://istupakov.github.io/onnx-asr/supported-models/#parakeet-based-models): **Orukeet**, **Fluid Speech Pro**
+* **Cohere Transcribe [2](https://huggingface.co/istupakov/cohere-transcribe-2.0-onnx) / [Nano](https://huggingface.co/istupakov/cohere-transcribe-2.0-nano-onnx)** — 14 languages, word timestamps, verbatim and cleaned transcripts
+* **NVIDIA Parakeet TDT [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) / [v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)** — English (v2), 25 European languages (v3)
+* **NVIDIA Canary 1B [v2](https://huggingface.co/istupakov/canary-1b-v2-onnx)** — 25 European languages, speech translation
+* **GigaAM [v4](https://huggingface.co/istupakov/gigaam-v4-onnx)** — Russian and English
+* **GigaAM Multilingual [v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)** — 21 languages
+* **Telegram [TinyASR](https://huggingface.co/istupakov/tinyasr-onnx)** — multilingual, with INT4 and INT8 quantization
+* **[Orukeet and Fluid Speech Pro](https://istupakov.github.io/onnx-asr/supported-models/#parakeet-based-models)** — community adaptations of Parakeet
 
 > [!TIP]
 > Try the onnx-asr demo on Hugging Face Spaces:
@@ -73,7 +77,7 @@ The package supports the following modern ASR model architectures. See [supporte
 * NVIDIA NeMo QuartzNet/Jasper/Conformer/FastConformer/Parakeet/Canary (with CTC, RNN-T, TDT, and Transformer decoders)
 * GigaChat GigaAM v2/v3/v4 and Multilingual v1/v2 (with CTC and RNN-T decoders, including E2E versions)
 * FunAudioLLM SenseVoiceSmall (with a CTC decoder)
-* Cohere Transcribe 2.0 Nano (with a Transformer decoder and word timestamps)
+* Cohere Transcribe 2 (with a Transformer decoder and word timestamps)
 * Qwen3-ASR (with a Transformer decoder and optional word timestamps)
 * Telegram TinyASR (Zipformer with RNN-T and TDT decoders)
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
