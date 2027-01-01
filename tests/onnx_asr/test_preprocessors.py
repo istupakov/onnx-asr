@@ -4,7 +4,12 @@ import pytest
 
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
-from onnx_asr.preprocessors.preprocessor import IdentityPreprocessor, OnnxPreprocessor, ScaledPreprocessor
+from onnx_asr.preprocessors.preprocessor import (
+    IdentityPreprocessor,
+    OnnxPreprocessor,
+    PaddedPreprocessor,
+    ScaledPreprocessor,
+)
 
 
 @pytest.mark.parametrize(
@@ -35,6 +40,23 @@ def test_gigaam_encoder_profile_matches_features(model_type: type[GigaamV2Ctc | 
             if isinstance(model, GigaamMultilingualV2Rnnt):
                 expected += ",language_vector:2x32"
         assert model._encoder_shapes(batch=2, waveform_len_ms=ms) == expected
+
+
+@pytest.mark.parametrize("multiple", [0, -1])
+def test_invalid_padding_multiple(multiple: int) -> None:
+    with pytest.raises(ValueError, match="multiple must be positive"):
+        PaddedPreprocessor(IdentityPreprocessor(), multiple, None)
+
+
+def test_padded_preprocessor() -> None:
+    waveforms = np.array([[-1, 0.5], [0.25, 0]], dtype=np.float32)
+    lengths = np.array([2, 1], dtype=np.int64)
+    preprocessor = PaddedPreprocessor(IdentityPreprocessor(), 4, None)
+    padded, actual_lengths = preprocessor(waveforms, lengths)
+    np.testing.assert_array_equal(padded, [[-1, 0.5, 0, 0], [0.25, 0, 0, 0]])
+    np.testing.assert_array_equal(actual_lengths, [2, 1])
+    assert padded.dtype == np.float32
+    assert preprocessor(padded, lengths)[0] is padded
 
 
 def test_scaled_preprocessor() -> None:

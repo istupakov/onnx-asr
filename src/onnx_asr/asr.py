@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from onnx_asr.onnx import OnnxSessionOptions, Provider
-from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.preprocessors.preprocessor import PaddedPreprocessor, Preprocessor
 from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import AudioTooLongError, AudioTooShortError, log_softmax, read_vocab
 
@@ -134,6 +134,15 @@ class BaseAsr(Asr):
         self.decoder_config = onnx_options if decoder_config is None else decoder_config
         self.clamp_encoder_out_lens = False
         self._preprocessor = preprocessor_factory(self._preprocessor_name)
+
+    def add_waveform_padding(self, multiple_ms: int, max_ms: int | None = None) -> None:
+        """Pad waveforms after the model has resolved its input limits."""
+        samples_per_ms = self.model_info.sample_rate // 1000
+        maximum = self.model_info.max_audio_samples
+        if max_ms is not None:
+            limit = max_ms * samples_per_ms
+            maximum = min(maximum, limit) if maximum is not None else limit
+        self._preprocessor = PaddedPreprocessor(self._preprocessor, multiple_ms * samples_per_ms, maximum)
 
     @property
     def supported_languages(self) -> tuple[str, ...] | None:

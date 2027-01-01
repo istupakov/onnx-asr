@@ -53,6 +53,9 @@ class TOneCtc(_AsrWithCtcDecoding):
         self._vocab_size = len(self._vocab) + 1
         self._blank_idx = int(self.config["pad_token_id"])
 
+    def add_waveform_padding(self, multiple_ms: int, max_ms: int | None = None) -> None:
+        """Skip extra padding because T-one already processes fixed-size chunks."""
+
     @staticmethod
     def _get_excluded_providers() -> list[Provider]:
         return ["CoreMLExecutionProvider"]

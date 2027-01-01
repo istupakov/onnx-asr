@@ -138,6 +138,14 @@ class TensorRtOptions:
         """Get TensorRT provider names."""
         return ["TensorrtExecutionProvider", "NvTensorRTRTXExecutionProvider"]
 
+    @classmethod
+    def max_waveform_ms(cls, onnx_options: OnnxSessionOptions) -> int | None:
+        """Return the waveform limit for the generated TensorRT profile."""
+        if not set(get_onnx_providers(onnx_options)).intersection(cls.get_provider_names()):
+            return None
+        profile = onnx_options.get("tensorrt_profile") or {}
+        return profile.get("max", {}).get("waveform_len_ms", cls.profile_max_shapes["waveform_len_ms"])
+
     @staticmethod
     def is_low_precision(onnx_options: OnnxSessionOptions) -> bool:
         """Check if TensorRT provider use int8/fp16/bf16 precision."""
