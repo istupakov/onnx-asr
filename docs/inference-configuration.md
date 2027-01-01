@@ -155,7 +155,7 @@ pads each batch with silence before feature extraction, preserving each recordin
 original length. This reduces the number of input shapes but can affect recognition.
 
 - `None` (default) rounds up to a multiple of 15 seconds if the ASR provider list
-  includes TensorRT RTX, even with CPU or CUDA preprocessing. Otherwise, padding is off.
+  includes TensorRT RTX or MLX, even with CPU or CUDA preprocessing. Otherwise, padding is off.
 - `0` disables extra padding.
 - A positive integer sets the step in milliseconds on any provider. For example,
   `preprocessor_config={"pad_to_multiple_of_ms": 5000}` pads an 8-second recording to 10 seconds.
