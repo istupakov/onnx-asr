@@ -35,13 +35,12 @@ Key features of **onnx-asr** include:
 
 ### Model Highlights
 
-* **Cohere Transcribe [2](https://huggingface.co/istupakov/cohere-transcribe-2.0-onnx) / [Nano](https://huggingface.co/istupakov/cohere-transcribe-2.0-nano-onnx)** — 14 languages, word timestamps, verbatim and cleaned transcripts
-* **NVIDIA Parakeet TDT [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) / [v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)** — English (v2), 25 European languages (v3)
-* **NVIDIA Canary 1B [v2](https://huggingface.co/istupakov/canary-1b-v2-onnx)** — 25 European languages, speech translation
-* **GigaAM [v4](https://huggingface.co/istupakov/gigaam-v4-onnx)** — Russian and English
-* **GigaAM Multilingual [v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)** — 21 languages
-* **Telegram [TinyASR](https://huggingface.co/istupakov/tinyasr-onnx)** — multilingual, with INT4 and INT8 quantization
-* **[Orukeet and Fluid Speech Pro](https://istupakov.github.io/onnx-asr/supported-models/#parakeet-based-models)** — community adaptations of Parakeet
+* **Cohere Transcribe [2](https://huggingface.co/istupakov/cohere-transcribe-2.0-onnx) / [Nano](https://huggingface.co/istupakov/cohere-transcribe-2.0-nano-onnx)** (14 languages, word timestamps, verbatim and cleaned transcripts)
+* **NVIDIA Parakeet TDT [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx)** (English) / **[v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)** (25 European languages)
+* **NVIDIA Canary 1B [v2](https://huggingface.co/istupakov/canary-1b-v2-onnx)** (25 European languages, speech translation)
+* **GigaAM [v4](https://huggingface.co/istupakov/gigaam-v4-onnx)** (Russian and English) / **[Multilingual v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)** (21 languages)
+* **Telegram [TinyASR](https://huggingface.co/istupakov/tinyasr-onnx)** (multilingual, `int4` quantization)
+* **[Orukeet and Fluid Speech Pro](https://istupakov.github.io/onnx-asr/supported-models/#parakeet-based-models)** (community adaptations of Parakeet)
 
 > [!TIP]
 > Try the onnx-asr demo on Hugging Face Spaces:

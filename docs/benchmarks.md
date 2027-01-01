@@ -14,7 +14,7 @@ See [Comparison with Other Implementations](comparison.md) for accuracy.
       Qwen3-ASR, Whisper Large v3 Turbo, Podlodka Turbo, Lite Whisper and CrisperWhisper,
       which used the first 100 recordings.
     - **Orange Pi** used the first 100 recordings per language.
-    - **T4, TensorRT and WebGPU** used the same 100 recordings per language, sampled by duration
+    - **T4, TensorRT, TensorRT RTX and WebGPU** used the same 100 recordings per language, sampled by duration
       with seed 42 (`--quick`).
 
     After duration filtering, Vosk Small used 744 recordings on Ryzen and RTX CUDA, 93 on Orange Pi
@@ -105,27 +105,24 @@ NVIDIA GeForce RTX 5070 Ti and NVIDIA Tesla T4.
 | Vosk RU | RU | 216 | — | 114 | — |
 | Vosk Small RU | RU | 231 | — | 126 | — |
 
-## TensorRT and WebGPU
+## TensorRT, TensorRT RTX and WebGPU
 
 NVIDIA GeForce RTX 5070 Ti.
 
-| Model | Lang | TensorRT FP32 | TensorRT FP16 | WebGPU FP32 | WebGPU FP16 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Parakeet TDT 0.6B v3 | EN | 282 | 282 | 65.1 | 66.0 |
-| Canary 180M Flash | EN | 126 | 113 | 28.4 | 36.2 |
-| Canary 1B v2 | EN | 87.1 | 92.6 | —† | —† |
-| FastConformer RU CTC | RU | 1790 | 2000 | 547 | 550 |
-| GigaAM v4 CTC | RU | 1370 | 1370 | 413 | 448 |
-| GigaAM v4 RNN-T | RU | 168 | 169 | 57.1 | 57.3 |
-| Whisper Base | EN | — | — | —† | —† |
-| Whisper Base (community) | EN | — | — | 70.8 | 73.5 |
-| Whisper Large v3 Turbo | EN | — | — | 26.2 | 32.1 |
-| Qwen3-ASR 0.6B | EN | 44.8 | 44.7 | 11.2 | 16.2 |
-| Cohere Transcribe 2 Nano | EN | 160 | 150 | 40.5 | 45.6 |
-| Cohere Transcribe 2 | EN | 85.5 | 77.6 | — | — |
-| SenseVoiceSmall | EN | 731 | 747 | 232 | 271 |
-| TinyASR | RU | 272 | 272 | 76.6 | 77.4 |
-| Vosk RU | RU | — | — | 84.8 | — |
-| Vosk Small RU | RU | — | — | 91.3 | — |
-
-† WebGPU failed for Canary 1B v2 and the ONNX Runtime export of Whisper Base in both precisions.
+| Model | Lang | TensorRT FP32 | TensorRT FP16 | TensorRT RTX FP32 | TensorRT RTX FP16 | WebGPU FP32 | WebGPU FP16 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Parakeet TDT 0.6B v3 | EN | 282 | 282 | 356 | 416 | 65.1 | 66.0 |
+| Canary 180M Flash | EN | 126 | 113 | 105 | 86.0 | 28.4 | 36.2 |
+| Canary 1B v2 | EN | 87.1 | 92.6 | 79.7 | 67.7 | — | — |
+| FastConformer RU CTC | RU | 1790 | 2000 | 2150 | 3000 | 547 | 550 |
+| GigaAM v4 CTC | RU | 1370 | 1370 | 1180 | 2450 | 413 | 448 |
+| GigaAM v4 RNN-T | RU | 168 | 169 | 187 | 210 | 57.1 | 57.3 |
+| Whisper Base (community) | EN | — | — | — | — | 70.8 | 73.5 |
+| Whisper Large v3 Turbo | EN | — | — | — | — | 26.2 | 32.1 |
+| Qwen3-ASR 0.6B | EN | 44.8 | 44.7 | 46.6 | 57.5 | 11.2 | 16.2 |
+| Cohere Transcribe 2 Nano | EN | 160 | 150 | 151 | 134 | 40.5 | 45.6 |
+| Cohere Transcribe 2 | EN | 85.5 | 77.6 | 86.8 | 78.0 | — | — |
+| SenseVoiceSmall | EN | 731 | 747 | 916 | 1390 | 232 | 271 |
+| TinyASR | RU | 272 | 272 | 343 | 367 | 76.6 | 77.4 |
+| Vosk RU | RU | — | — | — | — | 84.8 | — |
+| Vosk Small RU | RU | — | — | — | — | 91.3 | — |
