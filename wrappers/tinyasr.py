@@ -2,18 +2,19 @@
 # mypy: allow-subclassing-any, allow-untyped-decorators
 
 import json
+import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
-from shutil import copyfile
 from tempfile import TemporaryDirectory
 from types import ModuleType
+from typing import Any
 
 import numpy as np
 import torch
-from huggingface_hub import snapshot_download
+from huggingface_hub import hf_hub_download, snapshot_download
 from safetensors.torch import load_file  # type: ignore[import-not-found, unused-ignore]
 from torch import nn
 
@@ -77,23 +78,54 @@ def _load_modules(source: Path, *, for_export: bool = False) -> Iterator[ModuleT
             del sys.modules[package.__name__]
 
 
-def _load_checkpoint(model: str) -> tuple[Path, Path, dict[str, torch.Tensor]]:
-    if model not in ("en-ru-uk", "en-es-it-pt", "fr-de", "zh"):
-        msg = f"Unsupported TinyASR checkpoint: {model}"
+def _load_checkpoint(model: str) -> tuple[Path, dict[str, Any], list[str], dict[str, torch.Tensor]]:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", model):
+        msg = f"Invalid TinyASR checkpoint name: {model}"
         raise ValueError(msg)
+    repo = "TelegramMessenger/TinyASR"
     checkpoint = f"checkpoints/float32/{model}"
-    filename = "model.dequantized.safetensors" if model in ("fr-de", "zh") else "model.safetensors"
-    files = ["config.json", "tokens.json", filename]
+    config_path = hf_hub_download(repo, f"{checkpoint}/config.json", revision=REVISION)
+    config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    if config["architecture"] != "zipformer":
+        msg = f"Unsupported TinyASR architecture for {model}: {config['architecture']}"
+        raise ValueError(msg)
+
+    filenames = ("model.safetensors", "model.dequantized.safetensors")
     root = Path(
         snapshot_download(
-            "TelegramMessenger/TinyASR",
+            repo,
             revision=REVISION,
             allow_patterns=[f"train/zipformer_v9a/{name}.py" for name in _MODULES]
-            + [f"{checkpoint}/{name}" for name in files],
+            + [f"{checkpoint}/{name}" for name in ("tokens.json", *filenames)],
         )
     )
     path = root / checkpoint
-    return root / "train/zipformer_v9a", path, load_file(path / filename)
+    for filename in filenames:
+        if (path / filename).is_file():
+            weights = load_file(path / filename)
+            break
+    else:
+        msg = f"No TinyASR weights found for {model}"
+        raise FileNotFoundError(msg)
+
+    if model == "uz":
+        # Telegram exports uz with DROP_LANGS=ru. Only the FP32 weights retain the second language block.
+        # https://huggingface.co/TelegramMessenger/TinyASR/blob/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/train/support/export_tzf2.py#L103
+        cfg = config["runtime_config"]
+        start = cfg["shared"] + cfg["lang_size"]
+        end = start + cfg["lang_size"]
+        weights["lang_embed.weight"] = weights["lang_embed.weight"][[0, 2, 3, 4]]
+        for key in ("decoder.embedding.weight", "joiner.output_linear.weight", "joiner.output_linear.bias"):
+            tensor = weights[key]
+            weights[key] = torch.cat((tensor[:start], tensor[end:]))
+
+    # Some checkpoints omit unused language blocks from the embedding and output layers.
+    vocab = weights["decoder.embedding.weight"].shape[0]
+    tokens = json.loads((path / "tokens.json").read_text(encoding="utf-8"))
+    if len(tokens) < vocab or any(token != "<unused>" for token in tokens[vocab:]):
+        msg = f"Incompatible TinyASR vocabulary for {model}: {len(tokens)} tokens for {vocab} embeddings"
+        raise ValueError(msg)
+    return root / "train/zipformer_v9a", config, tokens[:vocab], weights
 
 
 class TinyAsr(nn.Module):
@@ -104,8 +136,7 @@ class TinyAsr(nn.Module):
     def __init__(self, model: str = "en-ru-uk", device: str = "cpu", *, _for_export: bool = False):
         """Load the float32 checkpoint and its matching model code."""
         super().__init__()
-        source, self.checkpoint, weights = _load_checkpoint(model)
-        config = json.loads((self.checkpoint / "config.json").read_text(encoding="utf-8"))
+        source, config, self.tokens, weights = _load_checkpoint(model)
         cfg = config["runtime_config"]
         stacks = {
             key[:-2]: tuple(cfg[f"{key[:-2]}.{i}"] for i in range(cfg["n_stacks"])) for key in cfg if key.endswith(".0")
@@ -126,10 +157,14 @@ class TinyAsr(nn.Module):
                 chunk_size=(-1,),
             )
             self.decoder = modules.decoder.Decoder(
-                cfg["vocab"], cfg["decoder_dim"], cfg["blank"], cfg["context"], lstm_hidden=lstm_hidden
+                len(self.tokens), cfg["decoder_dim"], cfg["blank"], cfg["context"], lstm_hidden=lstm_hidden
             )
             self.joiner = modules.joiner.Joiner(
-                max(stacks["encoder_dim"]), cfg["decoder_dim"], cfg["joiner_dim"], cfg["vocab"], num_durations=durations
+                max(stacks["encoder_dim"]),
+                cfg["decoder_dim"],
+                cfg["joiner_dim"],
+                len(self.tokens),
+                num_durations=durations,
             )
             self.load_state_dict({key: weights[key] for key in self.state_dict()})
             self.to(device).eval()
@@ -138,7 +173,7 @@ class TinyAsr(nn.Module):
                 modules.scaling_converter.convert_scaled_to_non_scaled(self, inplace=True, is_onnx=True)
 
         text = config["text_config"]
-        languages = [text[f"lang.{i}"] for i in range(cfg["n_langs"])]
+        languages = [text[f"lang.{i}"].lower() for i in range(cfg["n_langs"])]
         self.config: _TinyAsrConfig = {
             "model_type": "tinyasr",
             # The scripted encoder has a fixed positional table for 2,000 frames at 50 Hz.
@@ -159,15 +194,14 @@ class TinyAsr(nn.Module):
             },
         }
         self.preprocessor = KaldiPreprocessorNumpy("kaldi_vosk")
-        self.tokens = json.loads((self.checkpoint / "tokens.json").read_text(encoding="utf-8"))
         masks = _language_masks(self.tokens, self.config)
         self.register_buffer("masks", torch.from_numpy(masks).to(device), persistent=False)
-        self.tokens[self.config["eou_idx"]] = ""
 
     @torch.inference_mode()
     def transcribe(self, audio: np.ndarray, language: str) -> str:
         """Transcribe one mono 16 kHz waveform in the selected language."""
         languages = self.config["language_slots"]
+        language = language.strip().lower()
         if language not in languages:
             msg = f"Unsupported TinyASR language: {language}"
             raise ValueError(msg)
@@ -207,7 +241,7 @@ class TinyAsr(nn.Module):
             if advance:
                 emitted = 0
             frame += advance
-        return "".join(self.tokens[t] for t in history[1:]).replace("▁", " ").strip()
+        return "".join(self.tokens[t] for t in history[1:] if t != self.config["eou_idx"]).replace("▁", " ").strip()
 
 
 class Encoder(nn.Module):
@@ -273,7 +307,7 @@ class Joiner(nn.Module):
 
 
 def export(path: str | Path, model: str = "en-ru-uk") -> None:
-    """Export three FP32 graphs, the original tokens and the onnx-asr configuration.
+    """Export three FP32 graphs, the matching tokens and the onnx-asr configuration.
 
     The upstream scaling converter requires torch.jit.script (PyTorch < 2.16).
     """
@@ -355,5 +389,5 @@ def export(path: str | Path, model: str = "en-ru-uk") -> None:
         ["encoder_out", "decoder_out"],
         ["logits", "durations"] if asr.tdt else ["logits"],
     )
-    copyfile(asr.checkpoint / "tokens.json", path / "tokens.json")
+    (path / "tokens.json").write_text(json.dumps(asr.tokens, ensure_ascii=False) + "\n", encoding="utf-8")
     (path / "config.json").write_text(json.dumps(asr.config, indent=2) + "\n", encoding="utf-8")
