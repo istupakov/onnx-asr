@@ -1,0 +1,49 @@
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mlx:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7.6.0
+      - name: Check Metal device
+        shell: bash
+        run: |
+          system_profiler SPDisplaysDataType | tee system.log
+          df -h . | tee -a system.log
+          swift - 2>&1 <<'SWIFT' | tee -a system.log
+          import Metal
+          guard let device = MTLCreateSystemDefaultDevice() else { fatalError("No Metal device") }
+          print("Metal device:", device.name)
+          SWIFT
+      - name: Benchmark FastConformer RU CTC
+        shell: bash
+        run: |
+          uv run --with 'onnxruntime>=1.31' --with onnxruntime-ep-mlx --with-editable . benchmarks/run.py \
+            --plugins onnxruntime_ep_mlx --providers MLXExecutionProvider \
+            --dataset fleurs/ru --model nemo-fastconformer-ru-ctc \
+            --quantization fp32 fp16 --limit 10 --threads 3 --name github-mlx \
+            2>&1 | tee mlx.log
+          if grep -q 'Falling back to .* and retrying' mlx.log; then
+            echo "::error::ONNX Runtime retried inference with fallback providers"
+            exit 1
+          fi
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: fastconformer-mlx
+          path: |
+            system.log
+            mlx.log
+            benchmarks/results/
