@@ -1,8 +1,42 @@
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+import pytest
 
+from onnx_asr.manager import Manager
 from onnx_asr.models.tone import TOneCtc
+from onnx_asr.resolver import ModelFiles
+
+
+@pytest.mark.parametrize("padding_ms", [None, 0, 5000])
+def test_tone_keeps_fixed_chunks(monkeypatch: pytest.MonkeyPatch, padding_ms: int | None) -> None:
+    session = Mock()
+    session.get_inputs.return_value = [
+        SimpleNamespace(name="signal", shape=[1, 2400, 1]),
+        SimpleNamespace(name="state", shape=[1, 1]),
+    ]
+    session.run.return_value = np.zeros((1, 1, 2), np.float32), np.zeros((1, 1), np.float16)
+    monkeypatch.setattr("onnx_asr.models.tone.create_onnx_session", Mock(return_value=session))
+    resolver = Mock(model_type=TOneCtc)
+    resolver.resolve_model.return_value = ModelFiles(
+        {"model": Path("unused.onnx")},
+        config={
+            "encoder_params": {"reduction_kernel_size": 3},
+            "decoder_params": {"vocabulary": ["a"]},
+            "pad_token_id": 1,
+        },
+    )
+    manager = Manager(
+        {"providers": ["NvTensorRTRTXExecutionProvider"]},
+        preprocessor_config={"pad_to_multiple_of_ms": padding_ms},
+    )
+    model = manager.create_asr(resolver).asr
+    list(model.recognize_batch(np.zeros((1, 8000), np.float32), np.array([8000], np.int64)))
+
+    # One second needs four audio chunks plus one context chunk on each side.
+    assert session.run.call_count == 6
 
 
 def test_pcm_rounding_and_saturation() -> None:

@@ -8,13 +8,106 @@ import onnxruntime as rt
 import pytest
 
 from onnx_asr import load_model, load_vad
+from onnx_asr.asr import AsrModelInfo
 from onnx_asr.manager import Manager
 from onnx_asr.model_specs import create_asr_resolver, create_se_resolver, create_vad_resolver
+from onnx_asr.models.gigaam import GigaamV2Ctc
+from onnx_asr.models.kaldi import KaldiTransducer
+from onnx_asr.models.wav2vec2 import Wav2Vec2Ctc
 from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, TensorRtProfile
 from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import SampleRates
 from onnx_asr.vad import BaseVad
+
+
+@pytest.mark.parametrize(
+    ("provider", "padding_ms", "width_ms"),
+    [
+        ("CPUExecutionProvider", None, 1001),
+        ("TensorrtExecutionProvider", None, 1001),
+        ("NvTensorRTRTXExecutionProvider", None, 15000),
+        ("NvTensorRTRTXExecutionProvider", 0, 1001),
+        ("CUDAExecutionProvider", 5000, 5000),
+        ("CPUExecutionProvider", 5000, 5000),
+    ],
+)
+def test_asr_padding_follows_model_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, padding_ms: int | None, width_ms: int
+) -> None:
+    (tmp_path / "model.onnx").touch()
+    (tmp_path / "vocab.txt").write_text("<blk> 0\n")
+    session = Mock()
+    monkeypatch.setattr(rt, "InferenceSession", session)
+    session.return_value.run.return_value = [np.zeros((1, 51, 1), dtype=np.float32)]
+    model = load_model(
+        "wav2vec2-ctc",
+        path=tmp_path,
+        providers=["CPUExecutionProvider"],
+        asr_config={"providers": [provider]},
+        preprocessor_config={"pad_to_multiple_of_ms": padding_ms},
+    )
+    model.recognize(np.ones(16016, dtype=np.float32), sample_rate=16000)
+    inputs = session.return_value.run.call_args.args[1]
+    assert inputs["input_values"].shape == (1, width_ms * 16)
+    np.testing.assert_array_equal(inputs["input_lengths"], [16016])
+
+
+@pytest.mark.parametrize(("limit_ms", "expected"), [(18000, 240000), (9000, 144000)])
+def test_asr_padding_limits(monkeypatch: pytest.MonkeyPatch, limit_ms: int, expected: int) -> None:
+    session = Mock()
+    monkeypatch.setattr(rt, "InferenceSession", session)
+    session.return_value.run.return_value = [np.zeros((1, 64, 99), np.float32), np.array([99], np.int64)]
+    manager = Manager(
+        {"providers": ["NvTensorRTRTXExecutionProvider"], "tensorrt_profile": {"max": {"waveform_len_ms": limit_ms}}},
+    )
+    resolver = Mock(model_type=GigaamV2Ctc)
+    resolver.resolve_model.return_value = ModelFiles({"model": Path("unused.onnx")})
+    model = manager.create_asr(resolver).asr
+    assert isinstance(model, GigaamV2Ctc)
+    model._preprocessor(np.ones((1, 16000), np.float32), np.array([16000], np.int64))
+    assert session.return_value.run.call_args.args[1]["waveforms"].shape == (1, expected)
+
+
+def test_asr_padding_respects_vosk_encoder_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    encoder = Mock()
+    encoder.get_modelmeta.return_value.custom_metadata_map = {"model_type": "zipformer"}
+    monkeypatch.setattr("onnx_asr.models.kaldi.create_onnx_session", Mock(side_effect=[encoder, Mock(), Mock()]))
+    resolver = Mock(model_type=KaldiTransducer)
+    resolver.resolve_model.return_value = ModelFiles({name: Path(name) for name in ("encoder", "decoder", "joiner")})
+    manager = Manager(preprocessor_config={"pad_to_multiple_of_ms": 15000})
+    model = manager.create_asr(resolver).asr
+    assert isinstance(model, KaldiTransducer)
+    features, lengths = model._preprocessor(np.zeros((1, 256000), np.float32), np.array([256000], np.int64))
+    assert features.shape == (1, 2008, 80)
+    np.testing.assert_array_equal(lengths, [1600])
+
+
+def test_asr_padding_sample_rate_and_profile() -> None:
+    model = Wav2Vec2Ctc.__new__(Wav2Vec2Ctc)
+    model.model_info = AsrModelInfo(sample_rate=8000)
+    model._preprocessor = Manager()._create_preprocessor("identity")
+    model.add_waveform_padding(5000, 7000)
+    for width, expected in [(8000, 40000), (40001, 56000), (60000, 60000)]:
+        padded, _ = model._preprocessor(np.zeros((1, width), np.float32), np.array([width], np.int64))
+        assert padded.shape == (1, expected)
+
+
+def test_asr_padding_preserves_automatic_cuda_preprocessing(monkeypatch: pytest.MonkeyPatch) -> None:
+    config: OnnxSessionOptions = {"providers": ["NvTensorRTRTXExecutionProvider", "CUDAExecutionProvider"]}
+    manager = Manager(config, preprocessor_config={"pad_to_multiple_of_ms": 5000})
+    session = Mock()
+    monkeypatch.setattr(rt, "InferenceSession", session)
+    session.return_value.run.return_value = [np.zeros((1, 64, 499), np.float32), np.array([99], np.int64)]
+    resolver = Mock(model_type=GigaamV2Ctc)
+    resolver.resolve_model.return_value = ModelFiles({"model": Path("unused.onnx")})
+    model = manager.create_asr(resolver).asr
+    assert isinstance(model, GigaamV2Ctc)
+    assert session.call_args_list[0].kwargs["providers"] == ["CUDAExecutionProvider"]
+    assert "pad_to_multiple_of_ms" not in session.call_args_list[0].kwargs
+    model._preprocessor(np.ones((1, 16000), np.float32), np.array([16000], np.int64))
+    assert session.return_value.run.call_args.args[1]["waveforms"].shape == (1, 80000)
 
 
 def test_with_cpu_provider() -> None:

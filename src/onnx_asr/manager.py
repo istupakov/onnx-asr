@@ -25,6 +25,14 @@ _TROUBLESHOOTING_URL = "https://istupakov.github.io/onnx-asr/troubleshooting/"
 class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
     """ONNX session options and runtime settings for feature extraction."""
 
+    pad_to_multiple_of_ms: int | None
+    """Round ASR batch duration up to a multiple of this many milliseconds.
+
+    None selects 15000 for TensorRT RTX ASR models and 0 otherwise.
+    Set 0 to disable padding or a positive integer to enable it on any provider.
+    T-one ignores this setting because it processes fixed-size chunks.
+    """
+
     max_concurrent_workers: int | None
     """Maximum parallel preprocessing workers. Defaults to 1 (no parallel processing).
 
@@ -102,6 +110,7 @@ class Manager:
         preprocessor_options: PreprocessorRuntimeConfig = (
             preprocessor_config.copy() if preprocessor_config is not None else {}
         )
+        self.pad_to_multiple_of_ms = preprocessor_options.pop("pad_to_multiple_of_ms", None)
         self.preprocessor_max_workers = preprocessor_options.pop("max_concurrent_workers", 1)
         self.use_numpy_preprocessors = preprocessor_options.pop("use_numpy_preprocessors", None)
         self.use_conv_preprocessors = preprocessor_options.pop("use_conv_preprocessors", None)
@@ -228,6 +237,11 @@ class Manager:
             self._add_onnxruntime_load_note(exc, from_hf_cache=resolver.local_dir is None)
             raise
         asr.clamp_encoder_out_lens = TensorRtOptions.is_low_precision(config) or quantization == "fp16"
+        padding_ms = self.pad_to_multiple_of_ms
+        if padding_ms is None and "NvTensorRTRTXExecutionProvider" in get_onnx_providers(config):
+            padding_ms = 15_000
+        if padding_ms:
+            asr.add_waveform_padding(padding_ms, TensorRtOptions.max_waveform_ms(asr.runtime_config))
         return self._create_asr_adapter(asr)
 
     def create_vad(

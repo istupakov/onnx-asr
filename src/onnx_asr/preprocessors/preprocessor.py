@@ -79,6 +79,33 @@ class OnnxPreprocessor:
         return features, features_lens
 
 
+class PaddedPreprocessor:
+    """Round the waveform width up to a multiple in samples without changing valid lengths."""
+
+    def __init__(self, preprocessor: Preprocessor, multiple: int, maximum: int | None):
+        """Limit added padding to the model and profile capacity."""
+        if multiple <= 0:
+            msg = "Waveform padding multiple must be positive."
+            raise ValueError(msg)
+        self.preprocessor = preprocessor
+        self._multiple = multiple
+        self._maximum = maximum
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Pad the batch on the right before feature extraction."""
+        width = waveforms.shape[1]
+        target = width + (-width) % self._multiple
+        if self._maximum is not None:
+            target = min(target, self._maximum)
+        if target > width:
+            padded = np.zeros((len(waveforms), target), dtype=waveforms.dtype)
+            padded[:, :width] = waveforms
+            waveforms = padded
+        return self.preprocessor(waveforms, waveforms_lens)
+
+
 class ScaledPreprocessor:
     """Scale input samples before extracting features."""
 

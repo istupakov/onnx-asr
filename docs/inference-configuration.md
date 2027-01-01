@@ -96,7 +96,7 @@ specific component. Feature extraction also accepts the additional settings in
 | --- | --- | --- |
 | [`asr_config`][onnx_asr.load_model(asr_config)] / [`vad_config`][onnx_asr.load_vad(vad_config)] | ASR or VAD model sessions, respectively | Uses the top-level settings with unsupported providers filtered out. A supplied dictionary replaces those settings rather than merging with them. |
 | [`decoder_config`][onnx_asr.load_model(decoder_config)] | Decoding graphs separate from the encoder | Inherits the ASR model settings unless explicitly overridden. |
-| [`preprocessor_config`][onnx_asr.load_model(preprocessor_config)] | Feature extraction backend, worker count, and ONNX session | Inherits session settings when omitted, empty, or containing only preprocessing flags. Any session option replaces the inherited session settings. |
+| [`preprocessor_config`][onnx_asr.load_model(preprocessor_config)] | Feature extraction backend, ASR padding, worker count, and ONNX session | Inherits session settings when omitted, empty, or containing only preprocessing options. Any session option replaces the inherited session settings. |
 | [`resampler_config`][onnx_asr.load_model(resampler_config)] | Audio resampling | Uses the top-level settings with unsupported providers filtered out. A supplied dictionary replaces those settings. |
 
 TensorRT profiles are inherited separately. If a component omits
@@ -147,6 +147,22 @@ FireRed uses STFT when preprocessing runs on TensorRT.
 
 The old `cpu_preprocessing` argument is deprecated and ignored. Use
 `preprocessor_config` and `resampler_config` instead.
+
+### ASR padding
+
+[`pad_to_multiple_of_ms`][onnx_asr.manager.PreprocessorRuntimeConfig.pad_to_multiple_of_ms]
+pads each batch with silence before feature extraction, preserving each recording's
+original length. This reduces the number of input shapes but can affect recognition.
+
+- `None` (default) rounds up to a multiple of 15 seconds if the ASR provider list
+  includes TensorRT RTX, even with CPU or CUDA preprocessing. Otherwise, padding is off.
+- `0` disables extra padding.
+- A positive integer sets the step in milliseconds on any provider. For example,
+  `preprocessor_config={"pad_to_multiple_of_ms": 5000}` pads an 8-second recording to 10 seconds.
+
+The ASR model and its generated TensorRT profile limit the padded duration.
+If you specify a separate preprocessor profile, choose a step that fits both profiles.
+T-one ignores this setting because it already processes fixed 300 ms chunks.
 
 ## TensorRT
 
