@@ -9,10 +9,10 @@ from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad, VadModelInfo
+from onnx_asr.vad import AudioStream, BaseVad, ProbabilityChunk, VadModelInfo
 
 
-class SileroVad(Vad):
+class SileroVad(BaseVad):
     """Silero VAD with batched, call-local recurrent state."""
 
     default_model_info = VadModelInfo(supported_sample_rates=(16_000, 8_000))

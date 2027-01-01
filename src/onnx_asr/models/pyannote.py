@@ -10,10 +10,10 @@ from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_
 from onnx_asr.preprocessors.preprocessor import Preprocessor
 from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
+from onnx_asr.vad import AudioStream, BaseVad, ProbabilityChunk
 
 
-class PyAnnoteVad(Vad):
+class PyAnnoteVad(BaseVad):
     """Windowed, batched PyAnnote segmentation-3.0 used for speech detection."""
 
     RECEPTIVE_FIELD = 991

@@ -9,10 +9,10 @@ from onnx_asr.onnx import OnnxSessionOptions, Provider, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import PreprocessorFactory
 from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
+from onnx_asr.vad import AudioStream, BaseVad, ProbabilityChunk
 
 
-class GigaamVad(Vad):
+class GigaamVad(BaseVad):
     """GigaAM VAD with independent windows of 1000 feature frames."""
 
     _feature_hop: ClassVar[int] = 160
@@ -58,8 +58,8 @@ class GigaamVad(Vad):
                 yield ProbabilityChunk(start, 640, np.empty((len(lengths), 0), np.float32), lengths, last_chunk)
                 continue
             features, _ = self._preprocessor(window, np.minimum(remaining, window_size))
-            # Keep partial windows at their natural width, as in the original.
-            features = features[:, :, : int(lengths.max())]
+            if not self.use_full_window:
+                features = features[:, :, : int(lengths.max())]
             (logits,) = self._model.run(["logits"], {"features": features, "lengths": lengths})
             assert is_float32_array(logits)
             probabilities = np.reciprocal(np.float32(1) + np.exp(-logits))
