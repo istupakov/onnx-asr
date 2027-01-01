@@ -14,7 +14,7 @@ from onnx_asr.models.ten import TenVad
 from onnx_asr.preprocessors.numpy_preprocessor import create_numpy_preprocessor
 from onnx_asr.preprocessors.preprocessor import OnnxPreprocessor, Preprocessor
 from onnx_asr.resolver import ModelFiles
-from onnx_asr.vad import AudioChunk, AudioStream, Vad, iter_vad_frames, segment_chunks
+from onnx_asr.vad import AudioChunk, AudioStream, BaseVad, Vad, iter_vad_frames, segment_chunks
 
 ModelCase: TypeAlias = tuple[type[GigaamVad | MarbleNetVad | FireRedVad], str, int, int, list[int]]
 
@@ -66,7 +66,7 @@ def model_case(request: pytest.FixtureRequest) -> ModelCase:
     return case
 
 
-def create_model(model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch) -> Vad:
+def create_model(model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch) -> tuple[BaseVad, Mock]:
     model_type, name, _, _, _ = model_case
     session = Mock()
 
@@ -85,7 +85,8 @@ def create_model(model_case: ModelCase, implementation: str, monkeypatch: pytest
     session.run.side_effect = run
     preprocessor = create_preprocessor(name, implementation)
     monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: session)
-    return model_type(ModelFiles({"model": Path("unused.onnx")}), lambda _name, **_kwargs: preprocessor, {})
+    model = model_type(ModelFiles({"model": Path("unused.onnx")}), lambda _name, **_kwargs: preprocessor, {})
+    return model, session
 
 
 @pytest.fixture(params=["numpy", "onnx", "conv"])
@@ -132,7 +133,7 @@ def vad_audio() -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
 def test_vad_preprocessor_valid_frames(
     model_case: ModelCase, implementation: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    model = create_model(model_case, implementation, monkeypatch)
+    model, _ = create_model(model_case, implementation, monkeypatch)
     _, _, step, _, expected_counts = model_case
     audio, lengths = vad_audio()
     counts = np.zeros(len(lengths), dtype=np.int64)
@@ -150,9 +151,30 @@ def test_vad_preprocessor_valid_frames(
         assert finished.all()
 
 
+def test_vad_full_window_preserves_lengths(model_case: ModelCase, monkeypatch: pytest.MonkeyPatch) -> None:
+    model, session = create_model(model_case, "numpy", monkeypatch)
+    audio = np.zeros((2, 192000), dtype=np.float32)
+    lengths = np.array([192000, 16000], dtype=np.int64)
+
+    def predict() -> list[tuple[int, int, int]]:
+        stream = AudioStream([AudioChunk(audio, lengths)], batch_size=2)
+        return list(segment_chunks(iter_vad_frames(model, stream, 16000), 16000, batch_size=2))
+
+    expected = predict()
+    first, tail = [call.args[1] for call in session.run.call_args_list]
+    assert first["features"].shape != tail["features"].shape
+
+    session.reset_mock()
+    model.use_full_window = True
+    assert predict() == expected
+    full_first, full_tail = [call.args[1] for call in session.run.call_args_list]
+    assert full_first["features"].shape == full_tail["features"].shape == first["features"].shape
+    np.testing.assert_array_equal(full_tail["lengths"], tail["lengths"])
+
+
 @pytest.mark.parametrize("width", [317, 16001, 400000])
 def test_vad_streaming_recording_ends(model_case: ModelCase, width: int, monkeypatch: pytest.MonkeyPatch) -> None:
-    model = create_model(model_case, "numpy", monkeypatch)
+    model, _ = create_model(model_case, "numpy", monkeypatch)
     _, _, _, minimum, _ = model_case
     audio, lengths = vad_audio()
 

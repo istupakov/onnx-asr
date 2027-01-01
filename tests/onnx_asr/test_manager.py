@@ -14,6 +14,7 @@ from onnx_asr.onnx import OnnxSessionOptions, TensorRtOptions, TensorRtProfile
 from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
 from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 from onnx_asr.utils import SampleRates
+from onnx_asr.vad import BaseVad
 
 
 def test_with_cpu_provider() -> None:
@@ -331,6 +332,24 @@ def test_tensorrt_clamps_default_opt(provider: str, prefix: str) -> None:
 def test_invalid_tensorrt_profile(profile: TensorRtProfile, error: str) -> None:
     with pytest.raises(ValueError, match=error):
         TensorRtOptions.add_profile({"providers": ["TensorrtExecutionProvider"]}, Mock(), profile=profile)
+
+
+@pytest.mark.parametrize("name", ["firered-vad", "nemo-marblenet-vad", "gigaam-vad"])
+def test_vad_full_window_follows_model_providers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    (tmp_path / ("vad.onnx" if name == "gigaam-vad" else "model.onnx")).touch()
+    monkeypatch.setattr(rt, "InferenceSession", Mock())
+    resolver = create_vad_resolver(name, local_dir=tmp_path)
+
+    def uses_full_window(manager: Manager, config: OnnxSessionOptions | None = None) -> bool:
+        vad = manager.create_vad(resolver, config=config).vad
+        assert isinstance(vad, BaseVad)
+        return vad.use_full_window
+
+    rtx: OnnxSessionOptions = {"providers": ["NvTensorRTRTXExecutionProvider", "CUDAExecutionProvider"]}
+    manager = Manager(rtx)
+    assert uses_full_window(manager)
+    assert not uses_full_window(manager, {"providers": ["TensorrtExecutionProvider"]})
+    assert uses_full_window(Manager({"providers": ["CPUExecutionProvider"]}), rtx)
 
 
 def test_with_tensorrt_rtx_profile() -> None:

@@ -161,6 +161,13 @@ class Vad(Protocol):
         ...
 
 
+class BaseVad(Vad):
+    """Common runtime settings for built-in voice activity detectors."""
+
+    use_full_window: bool = False
+    """Keep the padded width of partial windows while respecting valid lengths."""
+
+
 class _Segmenter:
     """Incremental Silero-style hysteresis, pause-aware splitting and padding."""
 
@@ -312,7 +319,7 @@ def iter_vad_frames(vad: Vad, stream: AudioStream, sample_rate: Literal[8_000, 1
         )
 
 
-class WindowedVad(Vad):
+class WindowedVad(BaseVad):
     """Trim context from overlapping windows and retain incomplete tails."""
 
     _step_samples: ClassVar[int]
@@ -359,7 +366,7 @@ class WindowedVad(Vad):
             if width < self._minimum_samples:
                 probabilities = np.empty((len(lengths), 0), dtype=np.float32)
             else:
-                probabilities = self._predict(window[:, :width], lengths)
+                probabilities = self._predict(window if self.use_full_window else window[:, :width], lengths)
             left = 0 if pending is None else context
             right = min(frames - context, probabilities.shape[1])
             output = probabilities[:, left:right].copy()

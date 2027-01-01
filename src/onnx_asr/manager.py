@@ -254,6 +254,8 @@ class Manager:
             self._create_preprocessor,
             self._with_tensorrt_profile(config),
         )
+        # Avoid TensorRT RTX specializing a new shape for each recording's final window.
+        vad.use_full_window = "NvTensorRTRTXExecutionProvider" in get_onnx_providers(config)
         return VadAdapter(vad, self._create_resampler)
 
     def create_se(

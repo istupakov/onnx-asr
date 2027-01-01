@@ -10,10 +10,10 @@ from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtOptions, create_
 from onnx_asr.preprocessors.preprocessor import PreprocessorFactory
 from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array
-from onnx_asr.vad import AudioStream, ProbabilityChunk, Vad
+from onnx_asr.vad import AudioStream, BaseVad, ProbabilityChunk
 
 
-class TenVad(Vad):
+class TenVad(BaseVad):
     """Recurrent TEN VAD using 16ms frames without pitch estimation."""
 
     _step_samples: ClassVar[int] = 256
