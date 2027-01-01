@@ -407,7 +407,8 @@ def components(model: Any, manager: Manager, batch: int, cache: dict[Any, Any], 
         return {"seconds": seconds, "median_ms": elapsed * 1000, "rtfx": speed}
 
     active = model.asr._preprocessor
-    active = getattr(active, "preprocessor", active)
+    while hasattr(active, "preprocessor"):
+        active = active.preprocessor
     implementation = "identity" if name == "identity" else "numpy"
     if isinstance(active, OnnxPreprocessor):
         implementation = "onnx_conv" if manager.use_conv_preprocessors else "onnx"
@@ -772,8 +773,10 @@ def benchmark(
             print(f"{name}: revision {revision!r} not found, using the default revision", file=sys.stderr)
             revision = None
             revision_fallback = True
-    paths = set(files.paths.values())
-    for path in files.paths.values():
+    # onnx-asr 0.13 returns the path mapping directly.
+    model_paths = files if isinstance(files, dict) else files.paths
+    paths = set(model_paths.values())
+    for path in model_paths.values():
         paths.update(path.parent.glob(path.name + ".*data*"))
     sizes = {p.name: p.stat().st_size for p in paths}
     snapshot = next((p.name for p in next(iter(paths)).parents if p.parent.name == "snapshots"), None)
@@ -1093,10 +1096,11 @@ def run_split(args: argparse.Namespace, env: Record, dataset_cache: str) -> list
     options.inter_op_num_threads = args.threads
     options.add_session_config_entry("session.record_ep_graph_assignment_info", "1")
     manager = Manager(
-        onnx_config={
+        onnx_config={  # type: ignore[arg-type]  # ORT accepts enable_fallback as an extra session option.
             "providers": args.providers,
             "provider_options": [args.provider_options.get(name, {}) for name in args.providers],
             "sess_options": options,
+            "enable_fallback": False,
             "tensorrt_profile": {"max": {"batch": args.batch_size, "waveform_len_ms": max_ms}},
         }
     )
