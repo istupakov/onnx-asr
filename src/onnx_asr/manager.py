@@ -28,7 +28,7 @@ class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
     pad_to_multiple_of_ms: int | None
     """Round ASR batch duration up to a multiple of this many milliseconds.
 
-    None selects 15000 for TensorRT RTX ASR models and 0 otherwise.
+    None selects 15000 for TensorRT RTX and MLX, and 0 otherwise.
     Set 0 to disable padding or a positive integer to enable it on any provider.
     T-one ignores this setting because it processes fixed-size chunks.
     """
@@ -238,7 +238,9 @@ class Manager:
             raise
         asr.clamp_encoder_out_lens = TensorRtOptions.is_low_precision(config) or quantization == "fp16"
         padding_ms = self.pad_to_multiple_of_ms
-        if padding_ms is None and "NvTensorRTRTXExecutionProvider" in get_onnx_providers(config):
+        if padding_ms is None and {"NvTensorRTRTXExecutionProvider", "MLXExecutionProvider"}.intersection(
+            get_onnx_providers(config)
+        ):
             padding_ms = 15_000
         if padding_ms:
             asr.add_waveform_padding(padding_ms, TensorRtOptions.max_waveform_ms(asr.runtime_config))
