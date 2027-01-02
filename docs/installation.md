@@ -67,6 +67,8 @@ For provider priority, session options, and per-component settings, see
 
 onnx-asr uses ONNX Runtime to run speech recognition models. [Execution providers (EPs)](https://onnxruntime.ai/docs/execution-providers/) let ONNX Runtime run model operations on different hardware, such as a CPU, GPU, or NPU.
 
+Not every model works with every execution provider. See [Benchmarks](benchmarks.md) for tested combinations.
+
 Different ONNX Runtime packages come with different built-in providers. For example, `onnxruntime` supports CPU inference, while `onnxruntime-gpu` adds CUDA support for NVIDIA GPUs. Install **only one** ONNX Runtime package per Python environment: they all provide the same `onnxruntime` module.
 
 Some providers are now available as [standalone plugins](https://onnxruntime.ai/docs/execution-providers/plugin-ep-libraries/usage.html). Install those alongside a compatible ONNX Runtime package, not in place of it.
@@ -151,10 +153,35 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     )
     ```
 
-=== "macOS"
+=== "WebGPU"
+
+    [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
+    [![onnxruntime-ep-webgpu version](https://img.shields.io/pypi/v/onnxruntime-ep-webgpu?label=onnxruntime-ep-webgpu)](https://pypi.org/project/onnxruntime-ep-webgpu/)
+
+    The [WebGPU plugin](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html) requires a GPU and driver that support Direct3D 12 or Vulkan on Windows, Vulkan on Linux, or Metal on macOS. Linux also requires a Vulkan loader.
+
+    ```sh
+    pip install "onnx-asr[cpu,hub]" onnxruntime-ep-webgpu
+    ```
+
+    Register the WebGPU plugin, then select WebGPU with CPU as a fallback:
+
+    ```python
+    import onnx_asr
+    import onnxruntime as ort
+    import onnxruntime_ep_webgpu as ep
+
+    ort.register_execution_provider_library(ep.get_ep_name(), ep.get_library_path())
+
+    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["WebGpuExecutionProvider", "CPUExecutionProvider"])
+    ```
+
+=== "CoreML/MLX"
 
     [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
     [![onnxruntime-ep-mlx version](https://img.shields.io/pypi/v/onnxruntime-ep-mlx?label=onnxruntime-ep-mlx)](https://pypi.org/project/onnxruntime-ep-mlx/)
+
+    On macOS, try [CPU inference](#quick-install) first. Depending on the model, it may be faster than CoreML or MLX.
 
     **CoreML.** The standard macOS wheel includes `CoreMLExecutionProvider`.
 
@@ -187,9 +214,12 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["MLXExecutionProvider", "CPUExecutionProvider"])
     ```
 
-=== "Windows GPU"
+=== "Windows ML"
 
     [![onnxruntime-windowsml version](https://img.shields.io/pypi/v/onnxruntime-windowsml?label=onnxruntime-windowsml)](https://pypi.org/project/onnxruntime-windowsml/)
+
+    !!! warning
+        DirectML may fail to load some recent model exports. Until [ONNX Runtime #34107](https://github.com/microsoft/onnxruntime/issues/34107) is fixed, use an older export tagged `onnx-asr-v0.13` on Hugging Face if available.
 
     Use [Windows ML](https://onnxruntime.ai/docs/get-started/with-windows.html) for DirectML on Windows:
 
@@ -202,30 +232,11 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     ```python
     import onnx_asr
 
-    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["DmlExecutionProvider", "CPUExecutionProvider"])
-    ```
-
-=== "WebGPU"
-
-    [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
-    [![onnxruntime-ep-webgpu version](https://img.shields.io/pypi/v/onnxruntime-ep-webgpu?label=onnxruntime-ep-webgpu)](https://pypi.org/project/onnxruntime-ep-webgpu/)
-
-    The [WebGPU plugin](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html) requires a GPU and driver that support Direct3D 12 or Vulkan on Windows, Vulkan on Linux, or Metal on macOS. Linux also requires a Vulkan loader.
-
-    ```sh
-    pip install "onnx-asr[cpu,hub]" onnxruntime-ep-webgpu
-    ```
-
-    Register the WebGPU plugin, then select WebGPU with CPU as a fallback:
-
-    ```python
-    import onnx_asr
-    import onnxruntime as ort
-    import onnxruntime_ep_webgpu as ep
-
-    ort.register_execution_provider_library(ep.get_ep_name(), ep.get_library_path())
-
-    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=["WebGpuExecutionProvider", "CPUExecutionProvider"])
+    model = onnx_asr.load_model(
+        "nemo-parakeet-tdt-0.6b-v3",
+        revision="onnx-asr-v0.13",
+        providers=["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
     ```
 
 === "OpenVINO"
@@ -239,7 +250,7 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
     pip install "onnx-asr[cpu,hub]" onnxruntime-ep-openvino
     ```
 
-    Register the plugin, then select OpenVINO with CPU as a fallback. To target a specific Intel GPU or NPU, see the [OpenVINO device selection example](https://github.com/onnxruntime/onnxruntime-ep-openvino/blob/main/docs/QuickStart.md#python-api).
+    Register the plugin, then use OpenVINO AUTO for automatic device selection with CPU as a fallback. To target a specific Intel GPU or NPU, see the [OpenVINO device selection example](https://github.com/onnxruntime/onnxruntime-ep-openvino/blob/main/docs/UserGuide.md#python-api).
 
     ```python
     import onnx_asr
@@ -250,11 +261,11 @@ Some providers are now available as [standalone plugins](https://onnxruntime.ai/
 
     model = onnx_asr.load_model(
         "nemo-parakeet-tdt-0.6b-v3",
-        providers=["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+        providers=["OpenVINOExecutionProvider.AUTO", "CPUExecutionProvider"],
     )
     ```
 
-=== "Qualcomm Snapdragon"
+=== "QNN"
 
     [![onnxruntime version](https://img.shields.io/pypi/v/onnxruntime?label=onnxruntime)](https://pypi.org/project/onnxruntime/)
     [![onnxruntime-qnn version](https://img.shields.io/pypi/v/onnxruntime-qnn?label=onnxruntime-qnn)](https://pypi.org/project/onnxruntime-qnn/)
