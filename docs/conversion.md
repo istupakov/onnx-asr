@@ -202,7 +202,7 @@ pip install -e ".[cpu,hub]" "torch>=2.15,<2.16" safetensors onnx onnxscript
 ```
 
 Choose a [TinyASR subfolder](supported-models.md#telegram-tinyasr) and pass its
-name as `model`.
+name as `model`. The wrapper selects Zipformer or Zapformer from the checkpoint configuration.
 
 ```py
 from wrappers.tinyasr import export
