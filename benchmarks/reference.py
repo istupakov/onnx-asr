@@ -160,7 +160,7 @@ MODELS = [
         kind="en-ru-uk",
         alias="tinyasr-native-en-ru-uk",
         precision="int4",
-        revision="7a22af6ecb5b28aab96afb92be6b528b079a4d7d",
+        revision="688bb321efd4609a4ff1378647faba0a6ce4e48e",
     ),
     Model("crisper", "nyralabs/CrisperWhisper2.0_turbo", EN, slow_cpu=True),
 ]

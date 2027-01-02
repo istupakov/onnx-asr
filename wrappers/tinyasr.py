@@ -21,7 +21,7 @@ from torch import nn
 from onnx_asr.models.tinyasr import _language_masks, _TinyAsrConfig, _token_context
 from onnx_asr.preprocessors.numpy_preprocessor import KaldiPreprocessorNumpy
 
-REVISION = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d"
+REVISION = "688bb321efd4609a4ff1378647faba0a6ce4e48e"
 _MODULES = ("scaling", "encoder_interface", "subsampling", "zipformer", "decoder", "joiner", "scaling_converter")
 
 
@@ -110,7 +110,7 @@ def _load_checkpoint(model: str) -> tuple[Path, dict[str, Any], list[str], dict[
 
     if model == "uz":
         # Telegram exports uz with DROP_LANGS=ru. Only the FP32 weights retain the second language block.
-        # https://huggingface.co/TelegramMessenger/TinyASR/blob/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/train/support/export_tzf2.py#L103
+        # https://huggingface.co/TelegramMessenger/TinyASR/blob/688bb321efd4609a4ff1378647faba0a6ce4e48e/train/support/export_tzf2.py#L103
         cfg = config["runtime_config"]
         start = cfg["shared"] + cfg["lang_size"]
         end = start + cfg["lang_size"]
@@ -148,6 +148,7 @@ class TinyAsr(nn.Module):
         self.tdt = bool(durations)
         with _load_modules(source, for_export=_for_export) as modules:
             self.lang_embed = nn.Embedding(*weights["lang_embed.weight"].shape)
+            self.lang_dec = nn.Embedding(*weights["lang_dec.weight"].shape) if "lang_dec.weight" in weights else None
             self.encoder_embed = modules.subsampling.Conv2dSubsampling(80, self.lang_embed.embedding_dim)
             self.encoder = modules.zipformer.Zipformer2(
                 **stacks,
@@ -220,8 +221,10 @@ class TinyAsr(nn.Module):
         prediction = None
         while frame < len(frames):
             if prediction is None:
-                context = torch.tensor([_token_context(history, size, blank)], device=device)
+                context = torch.tensor([_token_context(history[1:], size, blank)], device=device)
                 pred = self.decoder(context, need_pad=False, hist=[history])
+                if self.lang_dec is not None:
+                    pred = pred + self.lang_dec.weight[lang]
                 prediction = self.joiner.decoder_proj(pred[0, 0])
             if self.tdt:
                 logits, durations = self.joiner.forward_tdt(frames[frame], prediction, project_input=False)
@@ -247,6 +250,8 @@ class TinyAsr(nn.Module):
 class Encoder(nn.Module):
     """Project full-context Zipformer frames for a padded batch."""
 
+    language_offset: torch.Tensor | None
+
     def __init__(self, model: TinyAsr):
         """Reuse the language embedding, subsampling, encoder and projection."""
         super().__init__()
@@ -254,6 +259,12 @@ class Encoder(nn.Module):
         self.language = model.lang_embed
         self.encoder = model.encoder
         self.proj = model.joiner.encoder_proj
+        # Move the decoder's additive language term to the encoder, which already receives language_id.
+        # The decoder graph applies the projection bias once.
+        offset = None
+        if model.lang_dec is not None:
+            offset = nn.functional.linear(model.lang_dec.weight, model.joiner.decoder_proj.weight).detach()
+        self.register_buffer("language_offset", offset)
 
     def forward(
         self, features: torch.Tensor, features_lens: torch.Tensor, language_id: torch.Tensor
@@ -263,7 +274,10 @@ class Encoder(nn.Module):
         padding = torch.arange(x.size(1), device=x.device) >= lengths[:, None]
         x = x + self.language(language_id)[:, None]
         x, lengths = self.encoder(x.transpose(0, 1), lengths, src_key_padding_mask=padding)
-        return self.proj(x.transpose(0, 1)), lengths
+        frames = self.proj(x.transpose(0, 1))
+        if self.language_offset is not None:
+            frames = frames + self.language_offset[language_id][:, None]
+        return frames, lengths
 
 
 class Decoder(nn.Module):
