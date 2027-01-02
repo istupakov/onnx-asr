@@ -123,18 +123,55 @@ to access these predictions in `result.metadata`.
 
 ### Telegram TinyASR
 
-Select a [model subfolder](usage.md#model-subfolders) when loading TinyASR and
-[specify the language](usage.md#language-selection) when transcribing audio.
+ONNX-ASR supports all languages available in Telegram TinyASR.
+Select a [model subfolder](usage.md#model-subfolders) when loading the model.
+If the subfolder supports multiple language codes, [specify the language](usage.md#language-selection)
+when transcribing audio.
 
 | Model ID | Original model | Languages | ONNX exports | License |
 |---|---|---|---|---|
-| [`istupakov/tinyasr-onnx`](https://huggingface.co/istupakov/tinyasr-onnx) | [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | Multilingual | **FP32** (default), `int4`, `int8`, `fp16` | [GPL-3.0-or-later](https://huggingface.co/TelegramMessenger/TinyASR#license) |
+| [`istupakov/tinyasr-onnx`](https://huggingface.co/istupakov/tinyasr-onnx) | [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) | Multilingual | **FP32** (default), `int4`, `int8`, `fp16` | [Apache-2.0](https://huggingface.co/TelegramMessenger/TinyASR#license) |
 
 | Subfolder | Supported languages |
 |---|---|
 | `en-ru-uk` | English (`en`), Russian (`ru`), Ukrainian (`uk`) |
+| `am` | Amharic (`am`) |
+| `ar` | Arabic (`ar`, `ar-eg`, `ar-levantine`, `ar-gulf`, `ar-iq`, `ar-ma`, `ar-dz`, `ar-tn`, `ar-ly`, `ar-sd`, `ar-ye`, `ar-mr`) |
+| `be` | Belarusian (`be`) |
+| `bg-sr-hr-bs-sl-mk` | Bulgarian (`bg`), Serbian (`sr`, `sr_latn`), Croatian (`hr`), Bosnian (`bs`), Slovenian (`sl`), Macedonian (`mk`) |
+| `bn` | Bengali (`bn`) |
+| `el` | Greek (`el`) |
 | `en-es-it-pt` | English (`en`), Spanish (`es`), Italian (`it`), Portuguese (`pt`) |
+| `en-fa` | English (`en`), Persian (`fa`) |
+| `en-km` | English (`en`), Khmer (`km`) |
+| `fa` | Persian (`fa`) |
 | `fr-de` | French (`fr`), German (`de`) |
+| `gu-bn-pa-si-or-as` | Gujarati (`gu`), Bengali (`bn`), Punjabi (`pa`), Sinhala (`si`), Odia (`or`), Assamese (`as`) |
+| `he` | Hebrew (`he`) |
+| `hi-mr-ur` | Hindi (`hi`, `hi-deva`), Marathi (`mr`, `mr-deva`), Urdu (`ur`) |
+| `hu-fi-et` | Hungarian (`hu`), Finnish (`fi`), Estonian (`et`) |
+| `id-ms` | Indonesian (`id`), Malay (`ms`) |
+| `ja` | Japanese (`ja`, `ja-hira`, `ja-kana`) |
+| `ka-hy` | Georgian (`ka`), Armenian (`hy`) |
+| `kk-ky` | Kazakh (`kk`), Kyrgyz (`ky`) |
+| `ko` | Korean (`ko`) |
+| `ku` | Kurdish (`ku-kurmanji`, `ku-sorani`) |
+| `lt-lv` | Lithuanian (`lt`), Latvian (`lv`) |
+| `mn` | Mongolian (`mn`) |
+| `my` | Burmese (`my`) |
+| `nl-sv-no-da-is-af` | Dutch (`nl`), Swedish (`sv`), Norwegian (`no-bokmål`, `no-nynorsk`), Danish (`da`), Icelandic (`is`), Afrikaans (`af`) |
+| `pl-cs-sk` | Polish (`pl`), Czech (`cs`), Slovak (`sk`) |
+| `ro-sq` | Romanian (`ro`), Albanian (`sq`) |
+| `ta-te-kn-ml` | Tamil (`ta`), Telugu (`te`), Kannada (`kn`), Malayalam (`ml`) |
+| `tg` | Tajik (`tg`) |
+| `th-lo` | Thai (`th`), Lao (`lo`) |
+| `tk` | Turkmen (`tk`) |
+| `tr-az` | Turkish (`tr`), Azerbaijani (`az`) |
+| `tt-ba` | Tatar (`tt`), Bashkir (`ba`) |
+| `uz` | Uzbek (`uz-latn`, `uz-cyrl`, `uz-latin-russian`), English (`en`) |
+| `vi` | Vietnamese (`vi`) |
+| `yue` | Cantonese (`yue`) |
+| `zh` | Simplified Chinese (`zh-hans`), Traditional Chinese (`zh-hant`) |
 
 ### Vosk and T-one
 
@@ -165,7 +202,7 @@ a slash also work as `model_type`; full Hugging Face repository IDs do not.
 * `qwen3-asr` for Qwen3-ASR with Transformer decoder
 * `qwen3-asr-timestamps` for Qwen3-ASR with Qwen3-ForcedAligner
 * `sensevoice` for SenseVoice with CTC decoder
-* `tinyasr` for Telegram TinyASR Zipformer with RNN-T or TDT decoder
+* `tinyasr` for Telegram TinyASR Zipformer (RNN-T or TDT) and Zapformer (TDT)
 * `kaldi-rnnt` or `vosk` for Kaldi Icefall Zipformer with stateless RNN-T decoder
 * `t-one-ctc` for T-Tech T-one with CTC decoder
 * `wav2vec2-ctc` for Hugging Face Wav2Vec2 with CTC decoder (see [conversion](conversion.md#hugging-face-wav2vec2-ctc))

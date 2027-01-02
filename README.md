@@ -39,7 +39,7 @@ Key features of **onnx-asr** include:
 * **NVIDIA Parakeet TDT [v2](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx)** (English) / **[v3](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)** (25 European languages)
 * **NVIDIA Canary 1B [v2](https://huggingface.co/istupakov/canary-1b-v2-onnx)** (25 European languages, speech translation)
 * **GigaAM [v4](https://huggingface.co/istupakov/gigaam-v4-onnx)** (Russian and English) / **[Multilingual v2](https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx)** (21 languages)
-* **Telegram [TinyASR](https://huggingface.co/istupakov/tinyasr-onnx)** (multilingual, `int4` quantization)
+* **Telegram [TinyASR](https://huggingface.co/istupakov/tinyasr-onnx)** (all TinyASR languages, `int4` quantization)
 * **[Orukeet and Fluid Speech Pro](https://istupakov.github.io/onnx-asr/supported-models/#parakeet-based-models)** (community adaptations of Parakeet)
 
 > [!TIP]
@@ -79,7 +79,7 @@ See [Supported Models](https://istupakov.github.io/onnx-asr/supported-models/#su
 * FunAudioLLM SenseVoiceSmall (with a CTC decoder)
 * Cohere Transcribe 2 (with a Transformer decoder and word timestamps)
 * Qwen3-ASR (with a Transformer decoder and optional word timestamps)
-* Telegram TinyASR (Zipformer with RNN-T and TDT decoders)
+* Telegram TinyASR (Zipformer with RNN-T or TDT decoders, Zapformer with a TDT decoder)
 * Kaldi Icefall Zipformer (with a stateless RNN-T decoder), including Alpha Cephei Vosk 0.52+
 * T-Tech T-one (with a CTC decoder; streaming is not yet supported)
 * Hugging Face Wav2Vec2 / XLS-R (with a CTC decoder)

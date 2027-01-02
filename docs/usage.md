@@ -212,14 +212,14 @@ property reports the detected or configured speech language when available.
 
 === "TinyASR"
 
-    TinyASR requires an explicit language code. See the
-    [supported languages](supported-models.md#telegram-tinyasr) for each subfolder.
+    Set `language` to one of the [codes supported by the selected subfolder](supported-models.md#telegram-tinyasr).
+    You can omit it if the subfolder has only one code, as in `ko` for Korean.
 
     ```py
     import onnx_asr
 
     model = onnx_asr.load_model("istupakov/tinyasr-onnx", subfolder="en-ru-uk").with_timestamps()
-    result = model.recognize("russian.wav", language="ru")
+    result = model.recognize("english.wav", language="en")
     print(result.text, result.language)
     ```
 
