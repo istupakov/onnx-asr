@@ -147,6 +147,7 @@ def test_batch_cache_and_eou(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert b.end_timestamps == [0.08]
     assert a.logprobs == b.logprobs == pytest.approx([-np.log1p(2 / np.e)])
     assert dec.run.call_count == 2
+    assert dec.run.call_args_list[0].args[1]["tokens"].tolist() == [[-1, 0], [-1, 0]]
     inputs = dec.run.call_args.args[1]
     assert inputs["tokens"].tolist() == [[0, 1]]
     np.testing.assert_array_equal(inputs["h"], first[:, 1:])
@@ -188,4 +189,4 @@ def test_rnnt_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert b.end_timestamps == [0.04] * 3
     feeds = [call.args[1] for call in dec.run.call_args_list]
     assert all(list(feed) == ["tokens"] for feed in feeds)
-    assert [feed["tokens"].tolist() for feed in feeds] == [[[0, 0], [0, 0]], [[0, 2]], [[0, 2], [2, 2]]]
+    assert [feed["tokens"].tolist() for feed in feeds] == [[[-1, 0], [-1, 0]], [[0, 2]], [[0, 2], [2, 2]]]

@@ -53,10 +53,10 @@ def _language_masks(tokens: list[str], config: _TinyAsrConfig) -> npt.NDArray[np
 
 
 def _token_context(tokens: list[int], size: int, blank: int) -> list[int]:
-    """Left-pad short decoder histories with blanks."""
+    """Prepend one start blank and use zero embeddings for any earlier positions."""
     if len(tokens) >= size:
         return tokens[-size:]
-    return [blank] * (size - len(tokens)) + tokens
+    return [-1] * (size - len(tokens) - 1) + [blank, *tokens]
 
 
 @dataclass
