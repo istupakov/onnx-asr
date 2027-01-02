@@ -22,22 +22,42 @@ from onnx_asr.models.tinyasr import _language_masks, _TinyAsrConfig, _token_cont
 from onnx_asr.preprocessors.numpy_preprocessor import KaldiPreprocessorNumpy
 
 REVISION = "688bb321efd4609a4ff1378647faba0a6ce4e48e"
-_MODULES = ("scaling", "encoder_interface", "subsampling", "zipformer", "decoder", "joiner", "scaling_converter")
+_ARCHITECTURES = {
+    "zipformer": (
+        "zipformer_v9a",
+        ("scaling", "encoder_interface", "subsampling", "zipformer", "decoder", "joiner", "scaling_converter"),
+    ),
+    "zapformer": (
+        "zapformer_v10",
+        (
+            "scaling",
+            "encoder_interface",
+            "zapformer_modules",
+            "zapformer_utils",
+            "zap_subsampling",
+            "zapformer",
+            "decoder",
+            "joiner",
+        ),
+    ),
+}
 
 
 @contextmanager
-def _load_modules(source: Path, *, for_export: bool = False) -> Iterator[ModuleType]:
+def _load_modules(source: Path, architecture: str, *, for_export: bool = False) -> Iterator[ModuleType]:
     """Import the pinned training code with PyTorch equivalents for Icefall and k2 inference calls."""
+    _, names = _ARCHITECTURES[architecture]
     with TemporaryDirectory(prefix="tinyasr_") as tmp:
         package = ModuleType(Path(tmp).name)
         package.__path__ = [tmp]
-        for name in _MODULES:
+        for name in names:
             code = (source / f"{name}.py").read_text(encoding="utf-8")
-            for dependency in ("scaling", "zipformer", "encoder_interface"):
+            for dependency in names:
                 code = code.replace(f"from {dependency} import", f"from .{dependency} import")
             # Skip unused streaming state methods when TorchScript traces the offline encoder.
             code = (
                 code.replace("@torch.jit.export", "")
+                .replace("from icefall.utils import make_pad_mask", "")
                 .replace("from icefall.utils import torch_autocast", "")
                 .replace("torch_autocast(", 'torch.amp.autocast("cuda", ')
                 .replace("from torch.cuda.amp import custom_bwd, custom_fwd", "")
@@ -69,11 +89,11 @@ def _load_modules(source: Path, *, for_export: bool = False) -> Iterator[ModuleT
 
         sys.modules[package.__name__] = package
         try:
-            for name in _MODULES:
+            for name in names:
                 import_module(f"{package.__name__}.{name}")
             yield package
         finally:
-            for name in _MODULES:
+            for name in names:
                 sys.modules.pop(f"{package.__name__}.{name}", None)
             del sys.modules[package.__name__]
 
@@ -86,16 +106,17 @@ def _load_checkpoint(model: str) -> tuple[Path, dict[str, Any], list[str], dict[
     checkpoint = f"checkpoints/float32/{model}"
     config_path = hf_hub_download(repo, f"{checkpoint}/config.json", revision=REVISION)
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
-    if config["architecture"] != "zipformer":
+    if config["architecture"] not in _ARCHITECTURES:
         msg = f"Unsupported TinyASR architecture for {model}: {config['architecture']}"
         raise ValueError(msg)
 
+    directory, names = _ARCHITECTURES[config["architecture"]]
     filenames = ("model.safetensors", "model.dequantized.safetensors")
     root = Path(
         snapshot_download(
             repo,
             revision=REVISION,
-            allow_patterns=[f"train/zipformer_v9a/{name}.py" for name in _MODULES]
+            allow_patterns=[f"train/{directory}/{name}.py" for name in names]
             + [f"{checkpoint}/{name}" for name in ("tokens.json", *filenames)],
         )
     )
@@ -125,11 +146,11 @@ def _load_checkpoint(model: str) -> tuple[Path, dict[str, Any], list[str], dict[
     if len(tokens) < vocab or any(token != "<unused>" for token in tokens[vocab:]):
         msg = f"Incompatible TinyASR vocabulary for {model}: {len(tokens)} tokens for {vocab} embeddings"
         raise ValueError(msg)
-    return root / "train/zipformer_v9a", config, tokens[:vocab], weights
+    return root / "train" / directory, config, tokens[:vocab], weights
 
 
 class TinyAsr(nn.Module):
-    """TinyASR Zipformer with greedy RNN-T or TDT decoding."""
+    """TinyASR Zipformer or Zapformer with greedy RNN-T or TDT decoding."""
 
     masks: torch.Tensor
 
@@ -146,24 +167,45 @@ class TinyAsr(nn.Module):
             weights["joiner.duration_linear.weight"].shape[0] if "joiner.duration_linear.weight" in weights else 0
         )
         self.tdt = bool(durations)
-        with _load_modules(source, for_export=_for_export) as modules:
+        self.architecture = config["architecture"]
+        blank = cfg.get("blank", 0)
+        decoder_dim = weights["decoder.embedding.weight"].shape[1]
+        joiner_dim = weights["joiner.output_linear.weight"].shape[1]
+        with _load_modules(source, self.architecture, for_export=_for_export) as modules:
             self.lang_embed = nn.Embedding(*weights["lang_embed.weight"].shape)
             self.lang_dec = nn.Embedding(*weights["lang_dec.weight"].shape) if "lang_dec.weight" in weights else None
-            self.encoder_embed = modules.subsampling.Conv2dSubsampling(80, self.lang_embed.embedding_dim)
-            self.encoder = modules.zipformer.Zipformer2(
-                **stacks,
-                encoder_unmasked_dim=stacks["encoder_dim"],
-                pos_dim=cfg["pos_dim"],
-                causal=True,
-                chunk_size=(-1,),
-            )
+            if self.architecture == "zapformer":
+                self.encoder_embed = modules.zap_subsampling.Conv2dSubsampling(80, self.lang_embed.embedding_dim)
+                self.encoder = modules.zapformer.Zapformer(
+                    input_dim=self.lang_embed.embedding_dim,
+                    output_downsampling_factor=cfg["output_downsampling_factor"],
+                    conv_params=stacks.pop("cnn_module_kernel"),
+                    feedforward_multiple=tuple(
+                        weights[f"encoder.encoders.{i}.layers.0.feed_forward1.in_proj.weight"].shape[0] // dim
+                        for i, dim in enumerate(stacks["encoder_dim"])
+                    ),
+                    causal=True,
+                    chunk_size=(-1,),
+                    **stacks,
+                )
+                decoder_options = {"dec_conv2_k": cfg["dec_conv2_k"]}
+            else:
+                self.encoder_embed = modules.subsampling.Conv2dSubsampling(80, self.lang_embed.embedding_dim)
+                self.encoder = modules.zipformer.Zipformer2(
+                    **stacks,
+                    encoder_unmasked_dim=stacks["encoder_dim"],
+                    pos_dim=cfg["pos_dim"],
+                    causal=True,
+                    chunk_size=(-1,),
+                )
+                decoder_options = {"lstm_hidden": lstm_hidden}
             self.decoder = modules.decoder.Decoder(
-                len(self.tokens), cfg["decoder_dim"], cfg["blank"], cfg["context"], lstm_hidden=lstm_hidden
+                len(self.tokens), decoder_dim, blank, cfg["context"], **decoder_options
             )
             self.joiner = modules.joiner.Joiner(
                 max(stacks["encoder_dim"]),
-                cfg["decoder_dim"],
-                cfg["joiner_dim"],
+                decoder_dim,
+                joiner_dim,
                 len(self.tokens),
                 num_durations=durations,
             )
@@ -171,21 +213,24 @@ class TinyAsr(nn.Module):
             self.to(device).eval()
 
             if _for_export:
-                modules.scaling_converter.convert_scaled_to_non_scaled(self, inplace=True, is_onnx=True)
+                if self.architecture == "zapformer":
+                    self.encoder.warmup_angular_freq_bases(2000, 0, torch.device(device))
+                else:
+                    modules.scaling_converter.convert_scaled_to_non_scaled(self, inplace=True, is_onnx=True)
 
         text = config["text_config"]
         languages = [text[f"lang.{i}"].lower() for i in range(cfg["n_langs"])]
         self.config: _TinyAsrConfig = {
             "model_type": "tinyasr",
-            # The scripted encoder has a fixed positional table for 2,000 frames at 50 Hz.
+            # The exported encoder has a fixed positional table for 2,000 frames at 50 Hz.
             "max_audio_samples": 40 * 16_000,
             "language_slots": {code: i for i, code in enumerate(languages)},
             "shared_vocab_size": cfg["shared"],
             "language_vocab_size": cfg["lang_size"],
             "context_size": cfg["context"],
-            "joiner_hidden_size": cfg["joiner_dim"],
+            "joiner_hidden_size": joiner_dim,
             "decoder_hidden_size": lstm_hidden,
-            "blank_idx": cfg["blank"],
+            "blank_idx": blank,
             "eou_idx": 12,
             "subsampling_factor": 4,
             "max_tokens_per_step": 5 if self.tdt else 3,
@@ -212,7 +257,8 @@ class TinyAsr(nn.Module):
         device = self.lang_embed.weight.device
         features, lengths = self.preprocessor(audio[None], np.array([len(audio)], dtype=np.int64))
         x, lens = self.encoder_embed(torch.from_numpy(features).to(device), torch.from_numpy(lengths).to(device))
-        x, _ = self.encoder((x + self.lang_embed.weight[lang]).transpose(0, 1), lens)
+        padding = torch.arange(x.size(1), device=device) >= lens[:, None]
+        x, _ = self.encoder((x + self.lang_embed.weight[lang]).transpose(0, 1), lens, src_key_padding_mask=padding)
         frames = self.joiner.encoder_proj(x[:, 0])
         blank = self.config["blank_idx"]
         size = self.config["context_size"]
@@ -248,7 +294,7 @@ class TinyAsr(nn.Module):
 
 
 class Encoder(nn.Module):
-    """Project full-context Zipformer frames for a padded batch."""
+    """Project full-context encoder frames for a padded batch."""
 
     language_offset: torch.Tensor | None
 
@@ -320,10 +366,31 @@ class Joiner(nn.Module):
         return output
 
 
+def _fix_zipformer_reshapes(filename: Path, expected: int) -> None:
+    import onnx  # noqa: PLC0415
+
+    # Attention restores explicit dimensions after gather. TensorRT must not interpret zeros
+    # as placeholders for dimensions of the flattened input on short utterances.
+    encoder = onnx.load(filename)
+    nodes = encoder.graph.node
+    gathered = {n.output[0] for n in nodes if n.op_type == "GatherElements" and "/self_attn_weights/" in n.name}
+    updated = 0
+    for node in nodes:
+        if node.op_type == "Reshape" and node.input[0] in gathered:
+            for attr in node.attribute:
+                if attr.name == "allowzero":
+                    attr.i = 1
+                    updated += 1
+    if updated != expected:
+        msg = f"Expected to set allowzero on {expected} TinyASR attention reshapes, updated {updated}"
+        raise ValueError(msg)
+    onnx.save(encoder, filename)
+
+
 def export(path: str | Path, model: str = "en-ru-uk") -> None:
     """Export three FP32 graphs, the matching tokens and the onnx-asr configuration.
 
-    The upstream scaling converter requires torch.jit.script (PyTorch < 2.16).
+    The upstream Zipformer scaling converter requires torch.jit.script (PyTorch < 2.16).
     """
     import onnx  # noqa: PLC0415
 
@@ -343,7 +410,8 @@ def export(path: str | Path, model: str = "en-ru-uk") -> None:
         if isinstance(module, Encoder):
             axes["features"][1] = "frames"
             axes["encoder_out"][1] = "encoded_frames"
-            module = torch.jit.trace(module, args, check_trace=False)  # type: ignore[no-untyped-call, unused-ignore]
+            if asr.architecture == "zipformer":
+                module = torch.jit.trace(module, args, check_trace=False)  # type: ignore[no-untyped-call, unused-ignore]
         filename = path / f"{name}.onnx"
         torch.onnx.export(
             module,
@@ -355,24 +423,8 @@ def export(path: str | Path, model: str = "en-ru-uk") -> None:
             opset_version=18,
             dynamo=False,
         )
-        if name == "encoder":
-            # Attention restores explicit dimensions after gather. TensorRT must not interpret zeros
-            # as placeholders for dimensions of the flattened input on short utterances.
-            encoder = onnx.load(filename)
-            nodes = encoder.graph.node
-            gathered = {n.output[0] for n in nodes if n.op_type == "GatherElements" and "/self_attn_weights/" in n.name}
-            updated = 0
-            for node in nodes:
-                if node.op_type == "Reshape" and node.input[0] in gathered:
-                    for attr in node.attribute:
-                        if attr.name == "allowzero":
-                            attr.i = 1
-                            updated += 1
-            expected = sum(asr.encoder.num_encoder_layers)
-            if updated != expected:
-                msg = f"Expected to set allowzero on {expected} TinyASR attention reshapes, updated {updated}"
-                raise ValueError(msg)
-            onnx.save(encoder, filename)
+        if name == "encoder" and asr.architecture == "zipformer":
+            _fix_zipformer_reshapes(filename, sum(asr.encoder.num_encoder_layers))
         onnx.checker.check_model(str(filename), full_check=True)
 
     export_graph(
