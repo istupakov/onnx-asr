@@ -1,4 +1,4 @@
-"""Full-context TinyASR Zipformer with greedy RNN-T or TDT decoding."""
+"""Full-context TinyASR inference for Zipformer and Zapformer with greedy RNN-T or TDT decoding."""
 
 import json
 from collections.abc import Callable, Iterable, Iterator
